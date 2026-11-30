@@ -3,6 +3,7 @@ import concurrent.futures
 import hashlib
 import json
 import time
+from urllib.parse import quote
 import urllib.request
 from pathlib import Path
 
@@ -10,9 +11,9 @@ ROOT = Path(__file__).resolve().parents[1] / "media/qwen/VoiceDesign"
 REPO = "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign"
 
 
-def fetch(path):
+def fetch(path, revision="main"):
     target = ROOT / path
-    url = f"https://huggingface.co/{REPO}/resolve/main/{path}"
+    url = f"https://huggingface.co/{REPO}/resolve/{quote(revision, safe='')}/{path}"
     target.parent.mkdir(parents=True, exist_ok=True)
     if not path.endswith(".safetensors"):
         if not target.exists():
@@ -61,7 +62,7 @@ def fetch(path):
     print(f"Saved {path} ({total} bytes)", flush=True)
 
 
-def install(kind="base"):
+def install(kind="base", revision="main"):
     global ROOT, REPO
     if kind == "base":
         ROOT = Path(__file__).resolve().parents[1] / "media/qwen/Base"
@@ -71,13 +72,16 @@ def install(kind="base"):
         REPO = "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign"
     else:
         raise ValueError("Unknown model kind")
-    with urllib.request.urlopen(f"https://huggingface.co/api/models/{REPO}?blobs=true", timeout=60) as response:
+    with urllib.request.urlopen(
+        f"https://huggingface.co/api/models/{REPO}/revision/{quote(revision, safe='')}?blobs=true",
+        timeout=60,
+    ) as response:
         metadata = json.load(response)
     for entry in metadata["siblings"]:
         path = entry["rfilename"]
         if path.endswith(".md") or path.startswith("."):
             continue
-        fetch(path)
+        fetch(path, metadata["sha"])
         if "lfs" in entry:
             hasher = hashlib.sha256()
             with (ROOT / path).open("rb") as downloaded:
@@ -94,4 +98,6 @@ if __name__ == "__main__":
     import argparse
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--kind", choices=["base", "design"], default="base")
-    install(parser.parse_args().kind)
+    parser.add_argument("--revision", default="main", help="Hugging Face revision to download")
+    args = parser.parse_args()
+    install(args.kind, args.revision)

@@ -1,0 +1,258 @@
+"""Upload a completed collection to YouTube and track its processing."""
+
+import argparse
+import json
+import os
+from pathlib import Path
+import re
+import sys
+from urllib.parse import urlsplit
+
+from pipeline_io import ROOT, RUNS, identifier, read, read_json, write_json
+
+API = "https://www.googleapis.com/youtube/v3"
+UPLOAD = "https://www.googleapis.com/upload/youtube/v3"
+SCOPES = [
+    "https://www.googleapis.com/auth/youtube.upload",
+    "https://www.googleapis.com/auth/youtube.readonly",
+]
+CHUNK_SIZE = 16 * 1024 * 1024
+CHANNEL = "UCgbm5KEcRjVFZgzuEDbcYkQ"
+THUMBNAIL_MAX_BYTES = 50_000_000
+
+
+def connect(client, token):
+    try:
+        from google.auth.transport.requests import AuthorizedSession
+        from google.oauth2.credentials import Credentials
+        from google_auth_oauthlib.flow import InstalledAppFlow
+    except ImportError as exc:
+        raise ValueError("Install requirements-youtube.txt in the pipeline environment") from exc
+
+    if token.exists():
+        try:
+            credentials = Credentials.from_authorized_user_file(str(token), SCOPES)
+        except ValueError as exc:
+            raise ValueError(f"Invalid OAuth token at {token}. Authorize again using a new --token path.") from exc
+    else:
+        if not client.is_file():
+            raise ValueError(f"Missing Desktop OAuth client JSON at {client}. "
+                             "Download it from the Google Cloud project with YouTube Data API v3 enabled.")
+        config = read_json(client)
+        if not isinstance(config, dict) or not config.get("installed"):
+            raise ValueError("The OAuth client JSON must be for a Google Cloud Desktop app.")
+        flow = InstalledAppFlow.from_client_secrets_file(str(client), SCOPES)
+        credentials = flow.run_local_server(port=0)
+        token.parent.mkdir(parents=True, exist_ok=True)
+        write_json(token, json.loads(credentials.to_json()))
+    return AuthorizedSession(credentials)
+
+
+def request(session, method, url, expected=(200,), **kwargs):
+    from google.auth.exceptions import RefreshError
+
+    try:
+        response = session.request(method, url, timeout=(15, 120), allow_redirects=False, **kwargs)
+    except RefreshError as exc:
+        raise ValueError("YouTube OAuth could not refresh the token. "
+                         "Run --check with a new --token path to sign in again.") from exc
+    except OSError as exc:
+        raise ValueError("Network request failed. Rerun the same command to resume.") from exc
+    if response.status_code not in expected:
+        try:
+            message = response.json()["error"]["message"]
+        except (ValueError, KeyError, TypeError):
+            message = response.reason
+        if method == "PUT" and response.status_code in (404, 410):
+            message = "Upload session unavailable. Check Studio for the video before starting another upload."
+        raise ValueError(f"YouTube returned HTTP {response.status_code}: {message}")
+    return response
+
+
+def transfer(session, video, total, state, receipt, metadata):
+    if "session" not in state:
+        response = request(
+            session, "POST", f"{UPLOAD}/videos",
+            params={"uploadType": "resumable", "part": "snippet,status"},
+            headers={"X-Upload-Content-Length": str(total), "X-Upload-Content-Type": "video/mp4"},
+            json=metadata,
+        )
+        state["session"] = response.headers["Location"]
+        write_json(receipt, state)
+
+    url = state["session"]
+    parsed = urlsplit(url)
+    if parsed.scheme != "https" or parsed.netloc not in ("www.googleapis.com", "youtube.googleapis.com"):
+        raise ValueError("Unexpected YouTube upload session URL")
+    response = request(
+        session, "PUT", url, (200, 201, 308), data=b"",
+        headers={"Content-Range": f"bytes */{total}"},
+    )
+    with video.open("rb") as source:
+        previous = -1
+        while response.status_code == 308:
+            acknowledged = response.headers.get("Range")
+            match = re.fullmatch(r"bytes=0-(\d+)", acknowledged) if acknowledged else None
+            if acknowledged and match is None:
+                raise ValueError("YouTube returned an invalid upload offset")
+            offset = int(match[1]) + 1 if match else 0
+            if not previous < offset < total:
+                raise ValueError("The upload stopped advancing. Rerun the same command to resume.")
+            previous = offset
+            print(f"Uploaded {offset / total:.1%}", flush=True)
+            source.seek(offset)
+            data = source.read(CHUNK_SIZE)
+            response = request(
+                session, "PUT", url, (200, 201, 308), data=data,
+                headers={"Content-Type": "video/mp4",
+                         "Content-Range": f"bytes {offset}-{offset + len(data) - 1}/{total}"},
+            )
+
+    state["video_id"] = response.json()["id"]
+    del state["session"]
+    write_json(receipt, state)
+
+
+def run(args):
+    folder = RUNS / args.collection
+    receipt = folder / "youtube-upload.json"
+    lock = folder / ".youtube-upload.running"
+    if read_json(folder / "status.json")["state"] != "complete":
+        raise ValueError("The collection must be complete")
+    if args.dry_run or args.check:
+        video, thumbnail, title, _ = upload_files(folder, args.thumbnail)
+        print(f"Package OK: {title}\nVideo: {video}\nThumbnail: {thumbnail}", flush=True)
+        if args.check:
+            with connect(args.client, args.token) as session:
+                check_channel(session, args.channel_id)
+            print(f"OAuth channel verified: {args.channel_id}")
+        return
+    if args.status and not receipt.exists():
+        raise ValueError("No upload receipt exists for this collection")
+    if args.status:
+        state = read_json(receipt)
+        if not state.get("video_id"):
+            print("Upload incomplete. Rerun the upload command to resume.")
+            return
+        with connect(args.client, args.token) as session:
+            report(session, state["video_id"], state["channel_id"])
+        return
+
+    try:
+        lock_handle = lock.open("x", encoding="utf-8")
+    except FileExistsError as exc:
+        raise ValueError(f"An upload is locked. If the uploader has exited, remove {lock}") from exc
+    try:
+        with lock_handle:
+            lock_handle.write(f"{os.getpid()}\n")
+            lock_handle.flush()
+            upload(args, folder, receipt)
+    finally:
+        lock.unlink()
+
+
+def report(session, video_id, channel_id):
+    result = request(session, "GET", f"{API}/videos", params={
+        "part": "snippet,status,processingDetails", "id": video_id,
+    }).json()["items"]
+    if not result or result[0]["snippet"]["channelId"] != channel_id:
+        raise ValueError("The video is unavailable to this channel")
+    video = result[0]
+    status = video["status"]
+    details = video.get("processingDetails", {})
+    processing = details.get("processingStatus", "unknown")
+    print(f"https://youtu.be/{video_id}")
+    print(f"Visibility: {status['privacyStatus']} | Upload: {status['uploadStatus']} | Processing: {processing}")
+    if status["uploadStatus"] in ("failed", "rejected", "deleted") or processing in ("failed", "terminated"):
+        reason = details.get("processingFailureReason") or status.get("failureReason") or status.get("rejectionReason")
+        raise ValueError(f"YouTube could not process this upload ({reason or processing})")
+
+
+def upload_files(folder, thumbnail_override=None):
+    video = folder / "final.mp4"
+    thumbnail = thumbnail_override or folder / "thumbnail.jpg"
+    title = read(folder / "title.txt")
+    description = read(folder / "final-description.txt")
+    size = thumbnail.stat().st_size
+    if not video.stat().st_size or not size or not title or not description:
+        raise ValueError("The video, thumbnail, title and description must all have content")
+    if len(title) > 100 or len(description.encode("utf-8")) > 5000:
+        raise ValueError("YouTube requires a title of at most 100 characters and a description of at most 5000 bytes")
+    if size > THUMBNAIL_MAX_BYTES:
+        raise ValueError("The thumbnail exceeds YouTube's 50 MB upload limit")
+    with thumbnail.open("rb") as image:
+        if image.read(3) != b"\xff\xd8\xff":
+            raise ValueError("Expected a JPEG thumbnail. Choose a .jpg export with --thumbnail.")
+    return video, thumbnail, title, description
+
+
+def check_channel(session, channel_id):
+    channels = request(session, "GET", f"{API}/channels", params={
+        "part": "id", "mine": "true",
+    }).json().get("items", [])
+    if {channel["id"] for channel in channels} != {channel_id}:
+        raise ValueError("OAuth authorized a different channel. Use a new --token path and select the intended channel.")
+
+
+def upload(args, folder, receipt):
+    video, thumbnail, title, description = upload_files(folder, args.thumbnail)
+    stat = video.stat()
+
+    state = read_json(receipt) if receipt.exists() else {}
+    visibility = args.visibility or state.get("visibility", "private")
+    made_for_kids = args.made_for_kids if args.made_for_kids is not None else state.get("made_for_kids", False)
+    metadata = {
+        "snippet": {"title": title, "description": description, "categoryId": "24"},
+        "status": {"privacyStatus": visibility, "selfDeclaredMadeForKids": made_for_kids},
+    }
+    source = {"size": stat.st_size, "mtime_ns": stat.st_mtime_ns}
+    if state and (state["source"] != source or state["channel_id"] != args.channel_id):
+        raise ValueError("The saved upload belongs to a different source file or channel")
+    if state and (state["visibility"] != visibility or state["made_for_kids"] != made_for_kids):
+        raise ValueError("Use the original visibility and audience options when resuming an upload")
+    state.update(source=source, channel_id=args.channel_id, visibility=visibility,
+                 made_for_kids=made_for_kids)
+
+    with connect(args.client, args.token) as session:
+        check_channel(session, args.channel_id)
+        if not state.get("video_id"):
+            transfer(session, video, stat.st_size, state, receipt, metadata)
+        video_id = state["video_id"]
+        print(f"Upload recorded: {video_id}", flush=True)
+        if not state.get("thumbnail_set"):
+            with thumbnail.open("rb") as image:
+                request(session, "POST", f"{UPLOAD}/thumbnails/set",
+                        params={"videoId": video_id, "uploadType": "media"},
+                        headers={"Content-Type": "image/jpeg"}, data=image)
+            state["thumbnail_set"] = True
+            write_json(receipt, state)
+        report(session, video_id, args.channel_id)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("collection", type=identifier)
+    parser.add_argument("--client", type=Path, default=ROOT / ".youtube" / "client.json")
+    parser.add_argument("--token", type=Path, default=ROOT / ".youtube" / "token.json")
+    parser.add_argument("--channel-id", default=CHANNEL, help="Expected channel (defaults to SleepyStoryKeeper)")
+    parser.add_argument("--visibility", choices=("private", "unlisted", "public"), help="Default for a new upload: private")
+    parser.add_argument("--made-for-kids", action=argparse.BooleanOptionalAction,
+                        help="Default for a new upload: adult sleep-story audience")
+    parser.add_argument("--thumbnail", type=Path, help="Use a selected JPEG instead of the packaged thumbnail")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--status", action="store_true", help="Check an existing upload without changing it")
+    modes.add_argument("--dry-run", action="store_true", help="Validate the package offline")
+    modes.add_argument("--check", action="store_true", help="Validate the package and OAuth channel without uploading")
+    args = parser.parse_args()
+    try:
+        run(args)
+    except (OSError, ValueError, KeyError) as exc:
+        parser.exit(1, f"{exc}\n")
+    except KeyboardInterrupt:
+        print("Interrupted. Rerun the same command to resume.", file=sys.stderr)
+        return 130
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

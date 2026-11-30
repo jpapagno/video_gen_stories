@@ -22,8 +22,11 @@ def inspect(output, active):
     caches = sorted(output.parent.glob(output.stem + "-chunks-*"), key=lambda p: p.stat().st_mtime)
     cache = caches[-1] if caches else None
     files = sorted(cache.glob("[0-9][0-9][0-9][0-9].wav")) if cache else []
+    batch_size = 1
     if cache and (cache / "recipe.json").exists():
-        total = len(json.loads((cache / "recipe.json").read_text(encoding="utf-8"))["chunks"])
+        recipe = json.loads((cache / "recipe.json").read_text(encoding="utf-8"))
+        total = len(recipe["chunks"])
+        batch_size = recipe.get("batch_size", 1)
     duration = None
     complete = False
     if output.exists():
@@ -39,11 +42,18 @@ def inspect(output, active):
     now = time.time()
     started = stdout.stat().st_ctime if stdout.exists() else None
     remaining = None
-    # Use intervals between finished chunks, excluding initial model loading.
-    if len(files) >= 2 and total > len(files):
-        interval = (files[-1].stat().st_mtime - files[0].stat().st_mtime) / (len(files) - 1)
+    # Files in one batch finish together. Time whole batches to exclude model loading.
+    completed = {int(path.stem): path.stat().st_mtime for path in files}
+    batch_times = []
+    starts = range(1, total + 1, batch_size)
+    for start in starts:
+        group = range(start, min(start + batch_size, total + 1))
+        if all(number in completed for number in group):
+            batch_times.append(max(completed[number] for number in group))
+    if len(batch_times) >= 2 and total > len(files):
+        interval = (batch_times[-1] - batch_times[0]) / (len(batch_times) - 1)
         if interval > 0:
-            remaining = max(0, interval * (total - len(files)) - (now - files[-1].stat().st_mtime)) / 60
+            remaining = max(0, interval * (len(starts) - len(batch_times)) - (now - batch_times[-1])) / 60
     return {"checked_at": datetime.now(timezone.utc).isoformat(), "state": state,
             "output": str(output), "completed_chunks": len(files), "total_chunks": total,
             "current_chunk": current, "percent_chunks_complete": round(100 * len(files) / total, 1) if total else None,

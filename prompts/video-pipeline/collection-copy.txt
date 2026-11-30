@@ -1,0 +1,17 @@
+Write YouTube packaging for one sleep-story video with {count} stories.
+Audience: {audience}. The finished thumbnail hook is “{headline}”.
+The title will end in " | {genre}". Return only the title hook in the title
+field, in up to 58 characters. Use a clickable curiosity hook or invitation
+that complements the thumbnail. For multiple stories, represent the collection.
+For opening, write one
+inviting sentence. For synopsis, cover the collection and its story count in
+one spoiler-light paragraph. Start with the opening story and give a sense
+of the range that follows. For franchise fiction, say original, unofficial
+fan-created stories. Use the supplied order and details. Omit runtime, chapter
+times, hashtags, subscription text and promises about falling asleep.
+Give the title a concrete atmospheric detail from the opening story or
+thumbnail so this video can be distinguished from other collections. Keep
+the title broad enough to cover every story and leave the plot out of it.
+
+Stories in playback order:
+{stories}

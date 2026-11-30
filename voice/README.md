@@ -1,6 +1,33 @@
 # Voice
 
-Production narration uses **Wizard V2 fixed-reference cloning** with the local Qwen3-TTS 1.7B Base model. Every chunk reuses the same speaker recording and transcript. VoiceDesign no longer runs during narration.
+Production narration supports fixed-reference profiles and fine-tuned profiles made with local Qwen3-TTS 1.7B. Use the fine-tuning workflow below when creating a new reusable voice.
+
+## Clone a voice by fine-tuning
+
+Use a single-speaker English recording and a short, clean reference clip of the same speaker. Set up the CPU and Qwen environments and download Qwen Base as described in [installation](../docs/installation.md). Cache the English Whisper model and install the Qwen training helpers once:
+
+```powershell
+.venv\Scripts\python -c "from faster_whisper.utils import download_model; print(download_model('base.en'))"
+git clone https://github.com/QwenLM/Qwen3-TTS.git media/qwen/finetune-upstream
+git -C media/qwen/finetune-upstream checkout 022e286b98fbec7e1e916cb940cdf532cd9f488e
+```
+
+Start a new clone from the repository root. The reference can be an excerpt of the source. An optional `--captions` path takes YouTube JSON3 captions with word timestamps. Without captions, local Whisper supplies the timings and transcript. Use `--audition` with an unseen script to check a specific delivery, and `--finish-profile bookkeeper-v2` if you want the same EQ and level settings as the Bookkeeper audition.
+
+```powershell
+.venv\Scripts\python fine_tune_voice.py start quiet-narrator-v1 narrator.wav --reference reference.wav --background
+.venv\Scripts\python fine_tune_voice.py status quiet-narrator-v1
+```
+
+The command segments the recording near quiet boundaries, cross-checks clip text with Whisper, and holds out source clips for validation. It encodes the audio with Qwen's 12 Hz tokenizer, then trains a rank-16 adapter for two epochs at `2e-5`. Training uses batch size two, four-step gradient accumulation, and the aligned codec targets used for **Fine-tuned Bookkeeper V1**. The original Bookkeeper run used 395 training clips and 16 holdouts. To repeat that split, pass the original source and its JSON3 captions with `--holdout-minute 12 --holdout-minute 30 --holdout-minute 48 --holdout-minute 66`.
+
+At `review`, the run folder contains `audition.wav`, a Whisper transcript check, the training losses under `training-1/`, and a reusable `profile.json`. Listen to the audition before selecting the profile for production. The audition and subsequent renders use serial 60-word chunks and the saved checkpoint. A transcript check measures intelligibility. Use the recording to judge the speaker match and delivery.
+
+```powershell
+.venv\Scripts\python create_voice.py story.txt --profile-file outputs/voice/finetunes/quiet-narrator-v1/profile.json --out narration.wav
+```
+
+To use it in new episodes, set the category's `voice` to the path to that profile relative to the category config. If a run fails, check the logs and run `.venv\Scripts\python fine_tune_voice.py resume quiet-narrator-v1 --background`. The command reuses finished stages. An interrupted training attempt with saved epochs is kept on disk and a new attempt starts from Base. Keep the run folder for future renders because the profile points to its checkpoint.
 
 ## Render narration
 
@@ -35,13 +62,35 @@ Text preparation belongs to `story_creator`; pass its fixed story. Narration doe
 
 `speaker.py` verifies the reference before inference. It creates the speaker-conditioning prompt once, saves its tensors locally, and reuses that prompt on subsequent runs. Saved prompts are keyed by profile/reference and model fingerprints, and loaded as tensor/dictionary data with `weights_only=True`. Changed reference bytes cause a clear error, rather than silently selecting another speaker.
 
-`narrate.py` calls only `generate_voice_clone`. Settings match the approved trial: seed 42, temperature 0.7, top-p 0.9 and non-streaming input. The decoder runs on CPU while synthesis uses CUDA. Default chunks contain at most 90 words; use `--chunk-words 40` for shorter previews or up to 180 for longer sections. Chunks are joined with 0.6-second gaps. A whole 27-minute single request is not a validated production mode.
+`narrate.py` calls Qwen's `generate_voice_clone` for fixed references and `generate_custom_voice` for fine-tuned checkpoints. Fixed-reference profiles default to 90-word chunks and batch size two. Fine-tuned profiles made by this workflow use 60-word chunks and batch size one. CUDA decodes the speech tokens by default. Chunks are joined with 0.6-second gaps.
 
-The `fixed-speaker-v1` recipe includes the model fingerprint, reference identity, text and generation settings, so old VoiceDesign chunks cannot be reused accidentally. Completed chunks resume when the same command is rerun while the final output is absent. Existing final audio is preserved. Use a new filename for re-rendering old episodes, then update the assembly preset to that new WAV. A final JSON receipt records the exact recipe and chunk cache. Existing published/exported files are not automatically changed.
+The `fixed-speaker-v2` recipe includes the batch size and decoder device, along with the model fingerprint, reference, text, and sampling settings. A batch with missing audio is regenerated in its original order, and completed chunk files are reused. The default command also resumes an existing serial CPU-decoder cache if no optimized cache exists. Both `voice narrate` and `create_voice.py` accept `--batch-size 1 --decoder-device cpu` to use the original recipe explicitly or reduce GPU memory use. Use a new filename for a different take when final audio already exists. The final JSON receipt records the exact recipe and chunk cache.
 
 A fixed speaker reference substantially reduces identity drift; it does not guarantee identical accent strength, expression, pronunciation or pace in every passage. Listen to previews and review joins before publication.
 
 ## Another voice
+
+Use `--profile fine_tuned_bookkeeper_v1` for the saved [Fine-tuned Bookkeeper V1 profile](profiles/fine_tuned_bookkeeper_v1.json). It uses the repaired epoch-2 checkpoint, the Bookkeeper V2 EQ and level settings, and a pitch-preserving tempo of 0.90×.
+
+On a fresh checkout, fetch the saved adapter with Git LFS, download the matching Qwen Base revision, and restore the merged model. The restore command checks the adapter and merged model checksums.
+
+```powershell
+git lfs pull --include="assets/voices/fine-tuned-bookkeeper-v1/adapter-epoch-2.safetensors"
+.venv\Scripts\python -m voice.download --revision fd4b254389122332181a7c3db7f27e918eec64e3
+.venv-qwen\Scripts\python -m voice.restore_bookkeeper
+```
+
+Use `--profile bookkeeper-v1` for **Bookkeeper V1**, the voice matched to the narrator around 10:00 in *The Borrowed Book*. Its [profile](profiles/bookkeeper-v1.json) pins the reference audio, seed, and EQ.
+
+Use `--profile bookkeeper-v2` for **Bookkeeper V2**. It reuses the V1 reference and seed, with the [approved finish](profiles/bookkeeper-v2.json) that reduces louder reads and limits sharp peaks.
+
+Use `--profile wizard-v2` for **Wizard V2**, the adjusted Sleepy Shack clone. Its [profile](profiles/wizard-v2.json) pins the reference WAV, transcript, sampling settings, and finishing recipe. The voice keeps its generated word timing, adds 550 ms where a sentence break can be aligned to a quiet gap, and uses a +1.2 dB boost at 2.8 kHz with a −2.25 dB high shelf at 5 kHz.
+
+On a new machine, install the CPU production requirements and cache the pinned word-alignment model once before rendering Wizard V2. The render itself runs offline.
+
+```powershell
+.venv\Scripts\python -c "from faster_whisper.utils import download_model; download_model('Systran/faster-whisper-base.en', revision='3d3d5dee26484f91867d81cb899cfcf72b96be6c')"
+```
 
 Design a short audition once, select it, save the matching audio/transcript, and create a new fixed profile following `profiles/wizard.json`. Narration rejects direction-only profiles. Optional historical tools remain available:
 

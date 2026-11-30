@@ -1,4 +1,4 @@
-"""Fixed speaker profiles and reusable clone conditioning. No inference on import."""
+"""Saved speaker profiles and reusable clone conditioning. No inference on import."""
 import hashlib
 import json
 import re
@@ -16,15 +16,21 @@ def sha256(path):
 
 
 def load_profile(name):
-    if not re.fullmatch(r"[a-z0-9-]+", name):
+    if not re.fullmatch(r"[a-z0-9_-]+", name):
         raise ValueError("Profile must be a saved lowercase profile name")
     return load_profile_file(ROOT / "voice/profiles" / f"{name}.json", reference_root=ROOT)
 
 
 def load_profile_file(path, *, reference_root=None):
     profile = json.loads(path.read_text(encoding="utf-8-sig"))
-    if not isinstance(profile, dict) or profile.get("engine") != "voice_clone":
-        raise ValueError("Narration requires a fixed voice_clone profile; VoiceDesign is audition-only")
+    if not isinstance(profile, dict) or profile.get("engine") not in ("voice_clone", "custom_voice"):
+        raise ValueError("Narration requires a saved speaker profile; VoiceDesign is audition-only")
+    if profile["engine"] == "custom_voice":
+        if (not isinstance(profile.get("speaker"), str) or not profile["speaker"].strip()
+                or not isinstance(profile.get("model_sha256"), str)
+                or not re.fullmatch(r"[a-f0-9]{64}", profile["model_sha256"])):
+            raise ValueError("A custom voice profile requires a speaker and a pinned model checksum")
+        return profile
     if not profile.get("reference_text", "").strip():
         raise ValueError("The exact reference transcript is required")
     reference = (reference_root or path.parent) / profile["reference_audio"]
@@ -37,6 +43,11 @@ def load_profile_file(path, *, reference_root=None):
 
 def model_fingerprint(profile):
     folder = ROOT / profile["model"]
+    if profile["engine"] == "custom_voice":
+        model_hash = sha256(folder / "model.safetensors")
+        if model_hash != profile["model_sha256"]:
+            raise ValueError("Custom voice checkpoint changed; refusing to silently change speaker identity")
+        return {"config.json": sha256(folder / "config.json"), "model.safetensors": model_hash}
     return {name: sha256(folder / name) for name in ("config.json", "download-manifest.json")}
 
 

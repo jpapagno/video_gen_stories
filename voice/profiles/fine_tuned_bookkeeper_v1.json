@@ -1,0 +1,32 @@
+{
+  "display_name": "Fine-tuned Bookkeeper V1",
+  "engine": "custom_voice",
+  "model": "media/qwen/fine_tuned_bookkeeper_v1",
+  "model_sha256": "51d53087762afdb268ce866ef6000c4f8391677b3bf77bd0a0ff5779ffceeba5",
+  "speaker": "bookkeeper",
+  "chunk_words": 60,
+  "batch_size": 1,
+  "sampling": {
+    "seed": 117,
+    "temperature": 0.7,
+    "top_p": 0.9,
+    "max_new_tokens": 550
+  },
+  "finish": {
+    "tempo": 0.90,
+    "equalizer": {
+      "frequency_hz": 2450,
+      "q": 0.85,
+      "gain_db": 5.1
+    },
+    "high_shelf": {
+      "frequency_hz": 4480,
+      "q": 0.7,
+      "gain_db": 4.23
+    },
+    "speech_level": {
+      "target_dbfs": -27,
+      "peak_dbfs": -12
+    }
+  }
+}

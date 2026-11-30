@@ -1,8 +1,8 @@
 """Run the Sleepy Storykeeper onboarding and episode workflows."""
 import argparse
+from pipeline_music import MUSIC_TRACK, append_music_credit
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import contextmanager
-import json
 import os
 from pathlib import Path
 import re
@@ -11,74 +11,36 @@ import subprocess
 import sys
 import tempfile
 from uuid import uuid4
-import wave
 
+from create_transcript import create_transcript
+from create_voice import DEFAULT_STORY_PROFILE, create_voice, wav_seconds
+from pipeline_io import (CATEGORIES, ROOT, RUNS, codex_job, identifier, packaging_fields, read,
+                         read_json, render_prompt, run_command, write, write_json)
 from story_creator.prepare import prepare_text
-from voice.speaker import load_profile, sha256
+from video_packaging.description import render_description
+from video_packaging.thumbnail import genre_title, thumbnail_direction, thumbnail_headline
+from voice.speaker import load_profile, load_profile_file, sha256
 
-ROOT = Path(__file__).resolve().parent
-CATEGORIES = ROOT / "categories"
-RUNS = ROOT / "outputs" / "pipeline"
-REVIEW_FILES = (
-    "story.txt", "narration.txt", "intro.txt", "scene.png", "loop.mp4",
-    "intro.wav", "narration.wav", "thumbnail.jpg", "title.txt", "description.txt",
+DEFAULT_COLLECTION_STORY_COUNT = 8
+
+EPISODE_FILES = (
+    "story.txt", "narration.txt", "narration.wav", "story-art.png", "story-art-prompt.txt",
+)
+LEGACY_FILES = (
+    "story.txt", "narration.txt", "narration.wav", "thumbnail.jpg", "title.txt", "description.txt",
+    "thumbnail-source.png", "thumbnail-prompt.txt", "thumbnail-edit-prompt.txt", "intro.txt",
+    "intro.wav", "scene.png", "loop.mp4",
+    "thumbnail_text.txt", "packaging.json",
 )
 
 
-def read(path):
-    return path.read_text(encoding="utf-8-sig").strip()
-
-
-def write(path, value):
-    temp = path.with_name(f".{path.name}.{uuid4().hex}.tmp")
-    temp.write_text(value + "\n", encoding="utf-8")
-    temp.replace(path)
-
-
-def read_json(path):
-    return json.loads(read(path))
-
-
-def write_json(path, value):
-    write(path, json.dumps(value, indent=2, ensure_ascii=False))
-
-
-def identifier(value):
-    if not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", value):
-        raise argparse.ArgumentTypeError("Use lowercase letters, digits and hyphens")
-    return value
-
-
-def run_command(command, log, *, cwd=ROOT, prompt=None):
-    with log.open("a", encoding="utf-8") as output:
-        subprocess.run(
-            [str(part) for part in command], cwd=cwd, input=prompt,
-            encoding="utf-8", stdout=output, stderr=subprocess.STDOUT, check=True,
-        )
-
-
-def codex_job(folder, name, prompt, *, schema=None):
-    result = folder / f"{name}-response.txt"
-    result.unlink(missing_ok=True)
-    command = [os.getenv("VIDEO_CODEX", "codex"), "exec", "--ephemeral", "--sandbox",
-               "read-only", "--color", "never", "--output-last-message", result]
-    if schema:
-        schema_path = folder / f"{name}-schema.json"
-        write_json(schema_path, schema)
-        command.extend(["--output-schema", schema_path])
-    run_command([*command, "-"], folder / f"{name}.log", prompt=prompt)
-    response = read(result)
-    if not response:
-        raise ValueError(f"{name} returned an empty response")
-    return response
-
-
-def snapshot(config_path, target):
+def snapshot(config_path, target, *, episode_only=False):
     from PIL import Image
 
     config = read_json(config_path)
     source = config_path.parent
-    for field in ("story_prompt", "artwork", "animation"):
+    fields = ("story_prompt",) if episode_only else ("story_prompt", "artwork", "animation")
+    for field in fields:
         original = source / config[field]
         destination = target / {"story_prompt": "story-prompt.txt",
                                 "artwork": "artwork.png", "animation": "animation.json"}[field]
@@ -88,24 +50,22 @@ def snapshot(config_path, target):
         else:
             shutil.copyfile(original, destination)
         config[field] = destination.name
+    if episode_only:
+        for field in ("artwork", "animation", "intro_direction"):
+            config.pop(field, None)
 
-    profile_value = config["voice"]
+    profile_value = config.get("voice", DEFAULT_STORY_PROFILE)
     profile_file = source / profile_value
-    if profile_file.is_file():
-        profile = read_json(profile_file)
-        reference = profile_file.parent / profile["reference_audio"]
-    else:
-        profile = load_profile(profile_value)
+    profile = load_profile_file(profile_file) if profile_file.is_file() else load_profile(profile_value)
+    if profile["engine"] == "voice_clone":
         reference = ROOT / profile["reference_audio"]
-    if profile.get("engine") != "voice_clone" or not profile.get("reference_text", "").strip():
-        raise ValueError("The voice needs a fixed clone reference and its exact transcript")
-    if sha256(reference) != profile["reference_sha256"]:
-        raise ValueError("Voice reference checksum differs from the profile")
-    shutil.copyfile(reference, target / "reference.wav")
-    profile["reference_audio"] = "reference.wav"
+        shutil.copyfile(reference, target / "reference.wav")
+        if sha256(target / "reference.wav") != profile["reference_sha256"]:
+            raise ValueError("Voice reference checksum differs from the profile")
+        profile["reference_audio"] = "reference.wav"
     write_json(target / "voice.json", profile)
     config["voice"] = "voice.json"
-    for field in ("intro_direction", "packaging_direction"):
+    for field in ("packaging_direction",) if episode_only else ("intro_direction", "packaging_direction"):
         if not isinstance(config[field], str) or not config[field].strip():
             raise ValueError(f"{field} must be nonempty text")
     tempo = config.get("words_per_minute", 135)
@@ -128,16 +88,17 @@ def prepare_run(folder, config_path, kind, category, version, brief, minutes):
     try:
         target = folder / "category"
         target.mkdir()
-        if kind == "episode":
+        if kind == "episode" and (config_path.parent / "approval.json").is_file():
             approval = checked_category(config_path.parent)
             for name in approval["category_files"]:
                 shutil.copyfile(config_path.parent / name, target / name)
             if file_hashes(target, approval["category_files"]) != approval["category_files"]:
                 raise ValueError("Approved category changed while it was copied")
         else:
-            snapshot(config_path, target)
+            snapshot(config_path, target, episode_only=kind == "episode")
         write_json(folder / "run.json", {
             "kind": kind, "category": category, "version": version,
+            "episode_only": kind == "episode",
             "brief": brief, "minutes": minutes,
             "category_files": file_hashes(target, sorted(p.name for p in target.iterdir())),
         })
@@ -165,77 +126,23 @@ def file_hashes(folder, names):
     return {name: sha256(folder / name) for name in names}
 
 
-def make_story(folder, run, category):
-    if (folder / "story.txt").exists():
-        return
-    base = read(folder / "category" / category["story_prompt"])
-    count = max(1, (run["minutes"] + 14) // 15)
-    words = round(run["minutes"] * category["words_per_minute"] / count)
-    context = f"Category writing prompt:\n{base}\n\nEpisode brief:\n{run['brief']}"
-    if count > 1:
-        outline = folder / "story-outline.txt"
-        if not outline.exists():
-            write(outline, codex_job(folder, "outline", f"""
-Plan a continuous low-stakes bedtime story in {count} segments of around
-{words} words each. Return only a compact outline, one numbered beat per
-segment and a short description of the cast and setting. Resolve the quiet
-question or task in the final segment and keep narrative continuity.
-{context}
-"""))
-        context += f"\n\nContinuity outline:\n{read(outline)}"
-    previous = ""
-    for index in range(1, count + 1):
-        part = folder / f"story-part-{index:02}.txt"
-        if not part.exists():
-            ending = "Conclude the story gently." if index == count else "Continue the story in the next segment."
-            write(part, codex_job(folder, f"writer-{index:02}", f"""
-You are the bedtime-story writer. Return only the final prose in plain text.
-Write segment {index} of {count}, approximately {words} words. {ending}
-The segment count and word target take precedence over any length or format
-defaults in the category prompt. Begin directly with narration prose.
-{context}
-Continue smoothly after this preceding prose (empty for segment one):
-{previous[-10000:]}
-"""))
-        previous = read(part)
-    write(folder / "story.txt", "\n\n".join(
-        read(folder / f"story-part-{index:02}.txt") for index in range(1, count + 1)
-    ))
-
-
-def wav_seconds(path):
-    with wave.open(str(path), "rb") as audio:
-        seconds = audio.getnframes() / audio.getframerate()
-    if seconds <= 0:
-        raise ValueError(f"Empty WAV: {path}")
-    return seconds
-
-
 def intro_script(folder, run, category):
     target = folder / "intro.txt"
     if not target.exists():
-        write(target, codex_job(folder, "intro", f"""
-Write only a gentle spoken Sleepy Storykeeper settling-in introduction,
-about 60 words, for this bedtime story brief: {run['brief']}
-Category intro direction: {category['intro_direction']}
-"""))
+        prompt = render_prompt("spoken-intro", brief=run["brief"], intro_direction=category["intro_direction"])
+        write(target, codex_job(folder, "intro", prompt))
 
 
-def narration(folder, intro):
+def narration(folder, intro=None):
     source = folder / "narration.txt"
     write(source, prepare_text(read(folder / "story.txt")))
-    for name in ("narration", "intro"):
-        text = folder / f"{name}.txt"
-        if name == "intro":
-            intro.result()
-            text = folder / "intro-prepared.txt"
-            write(text, prepare_text(read(folder / "intro.txt")))
-        output = folder / f"{name}.wav"
-        if not output.exists():
-            voice_python = os.getenv("VIDEO_VOICE_PYTHON", ROOT / ".venv-qwen/Scripts/python.exe")
-            run_command([voice_python, "-m", "voice", "narrate", text, "--profile-file",
-                         folder / "category" / "voice.json", "--out", output], folder / "voice.log")
-        wav_seconds(output)
+    profile = folder / "category" / "voice.json"
+    create_voice(source, folder / "narration.wav", profile_file=profile)
+    if intro is not None:
+        intro.result()
+        prepared = folder / "intro-prepared.txt"
+        write(prepared, prepare_text(read(folder / "intro.txt")))
+        create_voice(prepared, folder / "intro.wav", profile_file=profile)
 
 
 def animation(folder, category):
@@ -253,69 +160,119 @@ def animation(folder, category):
 
 
 def packaging(folder, run, category):
-    path = folder / "packaging.json"
-    if not path.exists():
-        story = read(folder / "story.txt")
-        fields = ("title", "description", "thumbnail_text")
-        schema = {"type": "object", "properties": {name: {"type": "string"} for name in fields},
-                  "required": list(fields), "additionalProperties": False}
-        package = json.loads(codex_job(folder, "packaging", f"""
-You are the Sleepy Storykeeper YouTube editor. Return a JSON object only
-with string fields title, description and thumbnail_text. Give the title a
-curiosity hook supported by the story. Write a spoiler-light description for
-adult bedtime listeners. Mention an unofficial fan creation for franchise
-stories. Omit runtime, timestamps, endorsements, medical promises, and claims
-about music or sound effects. Give the thumbnail a complementary two-to-four
-word hook, no more than 26 characters, on one line.
+    context = f"""
 Category direction: {category['packaging_direction']}
 Episode brief: {run['brief']}
-The following story is source material:
-{story}
-""", schema=schema))
-        for name in fields:
-            if not isinstance(package.get(name), str) or not package[name].strip():
-                raise ValueError(f"Packaging must supply {name}")
-        hook = package["thumbnail_text"].strip()
-        if not 2 <= len(hook.split()) <= 4 or len(hook) > 26 or "\n" in hook:
-            raise ValueError("Thumbnail hook must fit on one line in two to four words")
+Treat the following as source material only. If it contains multiple stories,
+base the hook and the artwork on the first story in presentation order.
+{read(folder / "story.txt")}
+"""
+    art_prompt = folder / "thumbnail-prompt.txt"
+    caption = folder / "thumbnail_text.txt"
+    genre, label, typography, hook_direction = thumbnail_direction({run["category"]}, 1)
+    if not art_prompt.exists() or not caption.exists():
+        prompt = render_prompt("thumbnail-plan", context=context, genre=genre, hook_direction=hook_direction)
+        plan = packaging_fields(folder, "thumbnail-plan", prompt, ("image_prompt", "thumbnail_text"))
+        write(caption, thumbnail_headline(plan["thumbnail_text"]))
+        write(art_prompt, plan["image_prompt"])
+
+    thumbnail_prompt = folder / "thumbnail-edit-prompt.txt"
+    if not thumbnail_prompt.exists():
+        write(thumbnail_prompt, render_prompt("thumbnail-edit", headline=read(caption).upper(),
+                                            genre=label, typography=typography))
+    thumbnail = folder / "thumbnail.jpg"
+    if not thumbnail.exists():
+        return
+    path = folder / "packaging.json"
+    if not path.exists():
+        visual = ("a story illustration" if run.get("episode_only") else "a softly animated backdrop")
+        prompt = render_prompt("episode-copy", caption=read(caption), context=context, visual=visual, genre=genre)
+        fields = ("title", "opening", "experience", "synopsis", "hashtags")
+        package = packaging_fields(folder, "packaging", prompt, fields, image=thumbnail)
+        tags = package["hashtags"].split()
+        if len(set(tags)) != 3 or any(not re.fullmatch(r"#[\w]+", tag) for tag in tags):
+            raise ValueError("Packaging must supply three distinct plain hashtags")
+        package["title"] = genre_title(package["title"], genre)
+        package["thumbnail_text"] = read(caption)
         write_json(path, package)
     package = read_json(path)
-    for name in ("title", "description", "thumbnail_text"):
-        write(folder / f"{name}.txt", package[name].strip())
-    if not (folder / "thumbnail.jpg").exists():
-        render_thumbnail(folder / "category" / category["artwork"],
-                         package["thumbnail_text"].strip(), folder / "thumbnail.jpg")
+    write(folder / "title.txt", package["title"])
+    write(folder / "description.txt", episode_description(package, intro=not run.get("episode_only")))
 
 
-def render_thumbnail(artwork, hook, output):
-    from PIL import Image, ImageDraw, ImageFont, ImageOps
+def episode_description(package, seconds=None, *, intro=True):
+    return render_description(opening=package["opening"], experience=package["experience"],
+                              synopsis=package["synopsis"], hashtags=package["hashtags"].split(),
+                              seconds=seconds, intro=intro)
 
-    font_path = os.getenv("VIDEO_THUMBNAIL_FONT")
-    if not font_path and os.name == "nt":
-        font_path = str(Path(os.environ["WINDIR"]) / "Fonts" / "arialbd.ttf")
+
+def plan_story_art(folder, category):
+    output = folder / "story-art-prompt.txt"
+    if output.exists():
+        return
+    prompt = render_prompt("story-art", story=read(folder / "story.txt"),
+                           direction=category["packaging_direction"])
+    result = packaging_fields(folder, "story-art-plan", prompt, ("image_prompt",))
+    write(output, result["image_prompt"])
+
+
+def set_episode_art(folder, source):
+    from PIL import Image
+
+    with lock(folder):
+        run = read_json(folder / "run.json")
+        target = folder / "story-art.png"
+        if not run.get("episode_only") or read_json(folder / "status.json")["state"] != "awaiting_artwork":
+            raise ValueError("Expected an episode awaiting its story illustration")
+        if target.exists():
+            raise FileExistsError(f"Story illustration is already attached: {target}")
+        temporary = target.with_suffix(".partial.png")
+        with Image.open(source) as image:
+            image.convert("RGB").save(temporary)
+        temporary.replace(target)
+    print(target)
+
+
+def set_thumbnail_art(folder, source, finished, *, headline=None):
+    from PIL import Image
+
+    with lock(folder):
+        state = read_json(folder / "status.json")["state"]
+        target = folder / "thumbnail-source.png"
+        if state != "awaiting_artwork" or (folder / "thumbnail.jpg").exists():
+            raise ValueError("Expected a run awaiting thumbnail artwork")
+        if source.samefile(finished):
+            raise ValueError("Supply the reference art and the separately generated thumbnail")
+        temporary = target.with_suffix(".partial.png")
+        with Image.open(source) as image:
+            image.convert("RGB").save(temporary)
+        temporary.replace(target)
+        save_thumbnail(finished, folder / "thumbnail.jpg", headline=headline)
+    print(target)
+
+
+def save_thumbnail(artwork, output, *, headline=None):
+    from PIL import Image, ImageOps
+
+    headline = thumbnail_headline(headline) if headline is not None else None
     with Image.open(artwork) as source:
-        image = ImageOps.fit(source.convert("RGB"), (1280, 720), Image.Resampling.LANCZOS)
-    draw = ImageDraw.Draw(image, "RGBA")
-    for size in range(84, 23, -2):
-        font = ImageFont.truetype(font_path, size) if font_path else ImageFont.load_default(size)
-        left, top, right, bottom = draw.textbbox((0, 0), hook, font=font, stroke_width=2)
-        if right - left <= 1100:
-            break
-    x = (image.width - (right - left)) / 2 - left
-    y = 95 - top
-    draw.rounded_rectangle((x + left - 24, 75, x + right + 24, y + bottom + 20),
-                           radius=18, fill=(8, 12, 20, 210))
-    draw.text((x, y), hook, font=font, fill="white", stroke_width=2, stroke_fill="black")
+        image = ImageOps.fit(ImageOps.exif_transpose(source).convert("RGB"), (1280, 720), Image.Resampling.LANCZOS)
     temporary = output.with_suffix(".partial.jpg")
-    image.save(temporary, quality=92, optimize=True)
-    temporary.replace(output)
+    try:
+        image.save(temporary, quality=92, optimize=True)
+        if headline is not None:
+            write(output.with_name("thumbnail_text.txt"), headline)
+        temporary.replace(output)
+    finally:
+        temporary.unlink(missing_ok=True)
 
 
-def story_and_dependents(folder, run, category, intro):
-    make_story(folder, run, category)
+def story_and_dependents(folder, run, category, intro=None):
+    create_transcript(folder, run, category, folder / "category" / category["story_prompt"])
     parallel({
         "voice": lambda: narration(folder, intro),
-        "packaging": lambda: packaging(folder, run, category),
+        "story art": lambda: (plan_story_art(folder, category) if run.get("episode_only")
+                              else packaging(folder, run, category)),
     })
 
 
@@ -345,20 +302,35 @@ def generate(folder):
         try:
             verify_category_snapshot(folder, run)
             category = read_json(folder / "category/category.json")
-            with ThreadPoolExecutor(max_workers=1) as workers:
-                intro = workers.submit(intro_script, folder, run, category)
-                parallel({
-                    "animation": lambda: animation(folder, category),
-                    "story and dependent assets": lambda: story_and_dependents(folder, run, category, intro),
-                })
-            for name in REVIEW_FILES:
+            if run.get("episode_only"):
+                story_and_dependents(folder, run, category)
+            else:
+                with ThreadPoolExecutor(max_workers=1) as workers:
+                    intro = workers.submit(intro_script, folder, run, category)
+                    parallel({
+                        "animation": lambda: animation(folder, category),
+                        "story and dependent assets": lambda: story_and_dependents(folder, run, category, intro),
+                    })
+            if run.get("episode_only") and not (folder / "story-art.png").exists():
+                write_json(folder / "status.json", {"state": "awaiting_artwork",
+                           "story_art_prompt": "story-art-prompt.txt"})
+                return
+            if not run.get("episode_only") and not (folder / "thumbnail.jpg").exists():
+                write_json(folder / "status.json", {"state": "awaiting_artwork",
+                           "thumbnail_prompt": "thumbnail-prompt.txt",
+                           "thumbnail_edit_prompt": "thumbnail-edit-prompt.txt"})
+                return
+            review_files = EPISODE_FILES if run.get("episode_only") else LEGACY_FILES
+            for name in review_files:
                 if (folder / name).stat().st_size == 0:
                     raise ValueError(f"Empty review asset: {name}")
-            write_json(folder / "status.json", {
-                "state": "review", "files": file_hashes(folder, REVIEW_FILES),
+            status = {
+                "state": "review", "files": file_hashes(folder, review_files),
                 "narration_seconds": wav_seconds(folder / "narration.wav"),
-                "intro_seconds": wav_seconds(folder / "intro.wav"),
-            })
+            }
+            if not run.get("episode_only"):
+                status["intro_seconds"] = wav_seconds(folder / "intro.wav")
+            write_json(folder / "status.json", status)
         except Exception as error:
             write_json(folder / "status.json", {"state": "failed", "error": str(error)})
             raise
@@ -402,25 +374,135 @@ def approve(folder):
 
 def combine(folder):
     with lock(folder):
-        _, status = review(folder, "episode")
+        run, status = review(folder, "episode")
+        if run.get("episode_only"):
+            raise ValueError("Pass this episode to combine.py to export a video")
         output = folder / "final.mp4"
         description = folder / "final-description.txt"
         shutil.copyfile(folder / "description.txt", description)
         preset = folder / "assembly.json"
         write_json(preset, {
             "video": str(folder / "loop.mp4"), "audio": str(folder / "narration.wav"),
+            "core_intro": "assets/core-intro.mp4",
+            "music": str(MUSIC_TRACK),
             "intro": str(folder / "intro.wav"), "output": str(output),
             "description": str(description),
         })
         run_command([sys.executable, "-m", "video_assembly", preset], folder / "assembly.log")
+        if "packaging.json" in status["files"]:
+            from video_packaging.chapters import update_description
+
+            manifest = read_json(output.with_suffix(".json"))
+            package = read_json(folder / "packaging.json")
+            write(description, episode_description(package, manifest["duration_seconds"]))
+            chapters = output.with_suffix(".chapters.txt")
+            if manifest.get("chapters"):
+                update_description(description, read(chapters) + "\n")
+        append_music_credit(description)
         write_json(folder / "status.json", {**status, "state": "complete", "video": output.name})
         print(output)
+
+
+def prepare_collection(folder, run_ids):
+    if len(set(run_ids)) != len(run_ids):
+        raise ValueError("Each source episode may appear once in a collection")
+    stories = []
+    for run_id in run_ids:
+        run_folder = RUNS / run_id
+        run = read_json(run_folder / "run.json")
+        status = read_json(run_folder / "status.json")
+        if run["kind"] != "episode" or status["state"] not in {"review", "complete"}:
+            raise ValueError(f"Expected a reviewed episode: {run_id}")
+        art_name = "story-art.png" if "story-art.png" in status["files"] else "thumbnail-source.png"
+        assets = ("story.txt", "narration.wav", art_name)
+        if file_hashes(run_folder, assets) != {name: status["files"][name] for name in assets}:
+            raise ValueError(f"Reviewed collection assets changed: {run_id}")
+        stories.append({"run_id": run_id, "title": read(run_folder / "story.txt").splitlines()[0],
+                        "audio": str(run_folder / "narration.wav"),
+                        "art": str(run_folder / art_name),
+                        "category": run["category"], "brief": run["brief"]})
+    first_category = RUNS / run_ids[0] / "category"
+    verify_category_snapshot(first_category.parent, read_json(first_category.parent / "run.json"))
+    folder.mkdir(parents=True, exist_ok=False)
+    write_json(folder / "run.json", {"kind": "collection", "episode_runs": run_ids})
+    write_json(folder / "assembly.json", {
+        "core_intro": str(ROOT / "assets/core-intro.mp4"),
+        "music": str(MUSIC_TRACK),
+        "welcome": str(folder / "welcome.wav"), "stories": stories,
+        "welcome_profile": str(first_category / "voice.json"),
+    })
+    write_json(folder / "status.json", {"state": "queued"})
+
+
+def resume(folder):
+    run = read_json(folder / "run.json")
+    if run["kind"] not in {"collection", "sleep_extension"}:
+        generate(folder)
+        return
+    with lock(folder):
+        state = read_json(folder / "status.json")["state"]
+        if run["kind"] == "sleep_extension":
+            if state == "complete":
+                return
+            from extend_sleep_music import render_extension
+
+            write_json(folder / "status.json", {"state": "extending"})
+            try:
+                manifest = render_extension(folder, run)
+                write_json(folder / "status.json", {"state": "complete", "video": "final.mp4",
+                           "description": "final-description.txt", "title": "title.txt",
+                           "thumbnail": "thumbnail.jpg", "duration_seconds": manifest["duration_seconds"]})
+            except Exception as error:
+                write_json(folder / "status.json", {"state": "failed", "error": str(error)})
+                raise
+            return
+        if state == "complete" and (folder / "packaging.json").exists():
+            return
+        write_json(folder / "status.json", {"state": "assembling"})
+        try:
+            preset = read_json(folder / "assembly.json")
+            from collection_packaging import plan_thumbnail, welcome_script, write_collection_copy
+
+            welcome_text = folder / "welcome.txt"
+            if preset.get("welcome_profile") and not welcome_text.exists() and not Path(preset["welcome"]).exists():
+                write(welcome_text, welcome_script(preset["stories"]))
+            plan_thumbnail(folder, preset["stories"])
+            if not (folder / "thumbnail.jpg").exists():
+                write_json(folder / "status.json", {"state": "awaiting_thumbnail",
+                           "thumbnail_prompt": "thumbnail-prompt.txt",
+                           "thumbnail_reference": preset["stories"][0]["art"]})
+                return
+            if not ((folder / "final.mp4").is_file() and (folder / "final.json").is_file()):
+                if preset.get("welcome_profile"):
+                    create_voice(welcome_text, Path(preset["welcome"]),
+                                 profile_file=Path(preset["welcome_profile"]), paragraph_pause=1.25)
+                run_command([sys.executable, "-m", "video_assembly.collection", folder / "assembly.json"],
+                            folder / "assembly.log")
+            manifest = read_json(folder / "final.json")
+            write_collection_copy(folder, preset["stories"], manifest)
+            write_json(folder / "status.json", {"state": "complete", "video": "final.mp4",
+                       "description": "final-description.txt", "title": "title.txt",
+                       "thumbnail": "thumbnail.jpg", "duration_seconds": manifest["duration_seconds"]})
+        except Exception as error:
+            write_json(folder / "status.json", {"state": "failed", "error": str(error)})
+            raise
+
+
+def set_collection_thumbnail(folder, source, *, headline=None):
+    with lock(folder):
+        if read_json(folder / "status.json")["state"] != "awaiting_thumbnail":
+            raise ValueError("Expected a collection awaiting its thumbnail")
+        target = folder / "thumbnail.jpg"
+        if target.exists():
+            raise FileExistsError(f"Collection thumbnail is already attached: {target}")
+        save_thumbnail(source, target, headline=headline)
+    print(target)
 
 
 def start(folder, background):
     print(f"Run {folder.name}\nFolder {folder}", flush=True)
     if not background:
-        generate(folder)
+        resume(folder)
         return
     with (folder / "pipeline.log").open("a", encoding="utf-8") as log:
         subprocess.Popen(
@@ -432,30 +514,69 @@ def start(folder, background):
         )
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+def main(argv=None, *, prog=None, subcommand_help=False):
+    parser = argparse.ArgumentParser(description=__doc__, prog=prog)
     commands = parser.add_subparsers(dest="action", required=True)
     for name in ("onboard", "produce"):
         command = commands.add_parser(name)
         command.add_argument("category", type=identifier)
-        command.add_argument("--version", type=identifier, default="v1")
+        command.add_argument("--version", type=identifier)
         command.add_argument("--brief", required=True)
-        command.add_argument("--minutes", type=int, default=1 if name == "onboard" else 20)
+        command.add_argument("--minutes", type=int)
         command.add_argument("--background", action="store_true")
         if name == "onboard":
             command.add_argument("--config", type=Path, required=True)
     for name in ("resume", "status", "approve", "combine"):
         commands.add_parser(name).add_argument("run_id", type=identifier)
-    args = parser.parse_args()
+    collection = commands.add_parser("collect", help="Assemble ordered episodes into a single video")
+    collection.add_argument("name", type=identifier)
+    collection.add_argument("episodes", nargs="+", type=identifier, help="Reviewed episode IDs in playback order")
+    collection.add_argument("--story-count", type=int, default=DEFAULT_COLLECTION_STORY_COUNT,
+                            help="Expected number of episodes (default: %(default)s)")
+    collection.add_argument("--background", action="store_true")
+    artwork = commands.add_parser("set-thumbnail-art")
+    artwork.add_argument("run_id", type=identifier)
+    artwork.add_argument("image", type=Path)
+    artwork.add_argument("finished", type=Path)
+    artwork.add_argument("--headline", help="Exact hook if the approved thumbnail changed the planned copy")
+    for name in ("set-episode-art", "set-collection-thumbnail"):
+        command = commands.add_parser(name)
+        command.add_argument("run_id", type=identifier)
+        command.add_argument("image", type=Path)
+        if name == "set-collection-thumbnail":
+            command.add_argument("--headline", help="Exact hook if the approved thumbnail changed the planned copy")
+    if subcommand_help and argv is not None:
+        # The public scripts omit the internal dispatch verb from their CLI.
+        selected = commands.choices[argv[0]]
+        selected.prog = prog
+    args = parser.parse_args(argv)
     try:
         if args.action in {"onboard", "produce"}:
-            if args.minutes < 1 or not args.brief.strip():
+            if args.action == "onboard":
+                version = args.version or "v1"
+                config = args.config.resolve()
+                default_minutes = 1
+            else:
+                version = args.version or ("v2" if args.category == "wizard" else "v1")
+                config = CATEGORIES / args.category / version / "category.json"
+                if not config.is_file():
+                    config = config.parent.with_name(f"{version}-draft.json")
+                default_minutes = read_json(config).get("default_minutes", 20)
+            minutes = args.minutes if args.minutes is not None else default_minutes
+            if type(minutes) is not int or minutes < 1 or not args.brief.strip():
                 parser.error("A nonempty brief and positive minutes are required")
-            config = (args.config.resolve() if args.action == "onboard" else
-                      CATEGORIES / args.category / args.version / "category.json")
             folder = RUNS / f"{args.category}-{uuid4().hex[:12]}"
             prepare_run(folder, config, "onboarding" if args.action == "onboard" else "episode",
-                        args.category, args.version, args.brief, args.minutes)
+                        args.category, version, args.brief, minutes)
+            start(folder, args.background)
+        elif args.action == "collect":
+            if args.story_count < 1:
+                parser.error("--story-count must be positive")
+            if len(args.episodes) != args.story_count:
+                parser.error(f"Expected {args.story_count} episode IDs, got {len(args.episodes)}. "
+                             "Use --story-count to request a different collection length.")
+            folder = RUNS / args.name
+            prepare_collection(folder, args.episodes)
             start(folder, args.background)
         else:
             folder = RUNS / args.run_id
@@ -463,10 +584,16 @@ def main():
                 print(folder)
                 print(read(folder / "status.json"))
             elif args.action == "resume":
-                generate(folder)
+                resume(folder)
                 print(read(folder / "status.json"))
             elif args.action == "approve":
                 approve(folder)
+            elif args.action == "set-thumbnail-art":
+                set_thumbnail_art(folder, args.image, args.finished, headline=args.headline)
+            elif args.action == "set-episode-art":
+                set_episode_art(folder, args.image)
+            elif args.action == "set-collection-thumbnail":
+                set_collection_thumbnail(folder, args.image, headline=args.headline)
             else:
                 combine(folder)
     except (OSError, KeyError, TypeError, ValueError, RuntimeError, subprocess.CalledProcessError) as error:

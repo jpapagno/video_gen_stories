@@ -1,4 +1,6 @@
 node_modules/
+/remotion/.pnpm-store/
+/remotion/public/cozy-burrow/
 .venv/
 .venv-qwen/
 media/
@@ -23,10 +25,14 @@ transcripts/runtime/
 *.wav
 # Small, approved synthetic speaker reference is a required production asset.
 !assets/voices/wizard/reference.wav
+!assets/voices/wizard-v2/reference.wav
+!assets/voices/bookkeeper-v1/reference.wav
 *.mp3
 *.mp4
+!/assets/core-intro.mp4
 *.webm
 *.flac
+!/assets/music/moonlit-pad.flac
 *.safetensors
 *.onnx
 *.log
@@ -45,4 +51,9 @@ outputs/*.jpg
 !outputs/packaging/wizard-collection/thumbnail-harry-potter-challenge-source.png
 
 /outputs/pipeline/
+/outputs/archive-non-deep-relaxation/
+/outputs/cozy-burrow/
+/.youtube/
+!/assets/voices/fine-tuned-bookkeeper-v1/adapter-epoch-2.safetensors
 !/categories/wizard/v1/reference.wav
+!/categories/wizard/v2/reference.wav

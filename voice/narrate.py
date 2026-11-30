@@ -1,9 +1,11 @@
-"""Render prepared text using one pinned speaker reference across resumable chunks."""
+"""Render prepared text with a saved speaker across resumable chunks."""
 import argparse
 import hashlib
 import json
+import math
 import os
 import re
+import subprocess
 from pathlib import Path
 
 from .speaker import load_profile, load_profile_file, model_fingerprint, clone_prompt
@@ -12,6 +14,9 @@ from .speaker import load_profile, load_profile_file, model_fingerprint, clone_p
 os.environ.setdefault("HF_HUB_OFFLINE", "1")
 os.environ.setdefault("TRANSFORMERS_OFFLINE", "1")
 ROOT = Path(__file__).resolve().parents[1]
+CPU_PYTHON = ROOT / ".venv/Scripts/python.exe"
+DEFAULT_BATCH_SIZE = 2
+DEFAULT_DECODER_DEVICE = "cuda"
 
 
 def chunks(text, limit=90):
@@ -32,32 +37,57 @@ def chunks(text, limit=90):
     return result
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("input", type=Path)
-    parser.add_argument("--out", type=Path, required=True)
-    profiles = parser.add_mutually_exclusive_group()
-    profiles.add_argument("--profile", default="wizard", help="Saved voice profile (default: wizard)")
-    profiles.add_argument("--profile-file", type=Path, help="Fixed voice profile with a local reference")
-    parser.add_argument("--chunk-words", type=int, default=90, help="Maximum words per resumable chunk")
-    parser.add_argument("--preview-chunks", type=int, help="Render only the first N chunks")
-    parser.add_argument("--plan-only", action="store_true", help="Check text/chunking without loading the model")
-    args = parser.parse_args()
-    profile = load_profile_file(args.profile_file) if args.profile_file else load_profile(args.profile)
-    profile_name = str(args.profile_file) if args.profile_file else args.profile
-    if not 10 <= args.chunk_words <= 180:
-        parser.error("--chunk-words must be between 10 and 180")
-    text = args.input.read_text(encoding="utf-8")
-    parts = chunks(text, limit=args.chunk_words)
-    if args.preview_chunks is not None:
-        if args.preview_chunks < 1:
-            parser.error("--preview-chunks must be positive")
-        parts = parts[:args.preview_chunks]
-    if not parts:
-        parser.error("Input contains no narration text")
-    print(f"{len(parts)} chunks; {sum(len(p.split()) for p in parts)} words", flush=True)
-    print(f"Voice profile: {profile_name} ({profile['display_name']}); fixed-reference cloning", flush=True)
-    if args.plan_only:
+def finish_audio(source, destination, settings, rate):
+    # Use the same bundled FFmpeg as animation and assembly in the local CPU environment.
+    ffmpeg = subprocess.check_output([str(CPU_PYTHON), "-c",
+        "import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())"], text=True).strip()
+    eq = settings["equalizer"]
+    filters = []
+    if "tempo" in settings:
+        filters.append(f'atempo={settings["tempo"]}')
+    filters.append(f'equalizer=f={eq["frequency_hz"]}:t=q:w={eq["q"]}:g={eq["gain_db"]}')
+    if "high_shelf" in settings:
+        shelf = settings["high_shelf"]
+        filters.append(f'highshelf=f={shelf["frequency_hz"]}:t=q:w={shelf["q"]}:g={shelf["gain_db"]}')
+    audio_format = ["-ac", "1", "-ar", str(rate), "-c:a", "pcm_s16le"]
+    command = [ffmpeg, "-nostdin", "-v", "error", "-y"]
+    level = settings.get("speech_level")
+    if level:
+        # Match the audition's floating-point EQ pass before PCM quantization.
+        filters.append("volume=0dB")
+    equalized = destination.with_suffix(".eq.wav") if level else destination
+    try:
+        subprocess.run([*command, "-i", str(source), "-af", ",".join(filters),
+                        *audio_format, str(equalized)], check=True)
+        if level:
+            rms_dbfs = float(subprocess.check_output(
+                [str(CPU_PYTHON), "-m", "voice.speech_level", str(equalized)], cwd=ROOT, text=True))
+            gain = min(0, level["target_dbfs"] - rms_dbfs)
+            peak = 10 ** (level["peak_dbfs"] / 20)
+            limiter = f"volume={gain}dB,alimiter=limit={peak:.8f}:attack=4:release=25:level=false:latency=true"
+            subprocess.run([*command, "-i", str(equalized), "-af", limiter,
+                            *audio_format, str(destination)], check=True)
+    finally:
+        if level:
+            equalized.unlink(missing_ok=True)
+
+
+def add_performance_options(parser):
+    parser.add_argument("--batch-size", type=int, choices=(1, 2),
+                        help="Synthesize up to two consecutive chunks together (default: 2)")
+    parser.add_argument("--decoder-device", choices=("cuda", "cpu"),
+                        help="Device for decoding speech tokens into audio (default: cuda)")
+
+
+def chunk_cache_path(output, recipe):
+    key = hashlib.sha256(json.dumps(recipe, sort_keys=True).encode()).hexdigest()[:12]
+    return output.parent / (output.stem + "-chunks-" + key)
+
+
+def render_chunks(cache, recipe, batch_size, decoder_device):
+    parts = recipe["chunks"]
+    paths = [cache / f"{number:04d}.wav" for number in range(1, len(parts) + 1)]
+    if all(path.is_file() for path in paths):
         return
     import numpy as np
     import soundfile as sf
@@ -66,61 +96,168 @@ def main():
 
     if not torch.cuda.is_available():
         raise RuntimeError("CUDA is unavailable in this Python environment; use .venv-qwen")
+    torch.set_num_threads(4)
+    try:
+        model = Qwen3TTSModel.from_pretrained(str(ROOT / recipe["model"]), device_map="cuda:0",
+            dtype=torch.float16, attn_implementation="sdpa", local_files_only=True)
+        decoder = model.model.speech_tokenizer
+        device = torch.device("cuda:0" if decoder_device == "cuda" else "cpu")
+        decoder.model.to(device=device, dtype=torch.float32)
+        decoder.device = device
+        torch.cuda.empty_cache()
+        profile = recipe["profile"]
+        custom_voice = profile["engine"] == "custom_voice"
+        if custom_voice:
+            generate = model.generate_custom_voice
+            conditioning = {"speaker": profile["speaker"], "language": "Auto"}
+            samples_per_token = decoder.model.get_decode_upsample_rate()
+        else:
+            generate = model.generate_voice_clone
+            conditioning = {"voice_clone_prompt": clone_prompt(model, profile, recipe["model_fingerprint"]),
+                            "language": "English"}
+        for start in range(0, len(parts), batch_size):
+            texts = parts[start:start + batch_size]
+            group = paths[start:start + batch_size]
+            if all(path.is_file() for path in group):
+                continue
+            # Replay an incomplete group in its original order so sampling stays reproducible.
+            print(f"Rendering {start + 1}/{len(parts)} (batch size {len(group)})", flush=True)
+            torch.manual_seed(recipe["seed"])
+            with torch.inference_mode():
+                wavs, rate = generate(
+                    text=texts[0] if len(group) == 1 else texts, **conditioning, non_streaming_mode=True,
+                    max_new_tokens=recipe["max_new_tokens"], do_sample=True,
+                    top_p=recipe["top_p"], temperature=recipe["temperature"])
+            if len(wavs) != len(group) or rate != 24000:
+                raise RuntimeError("Qwen returned an unexpected number of chunks or audio sample rate")
+            for number, (path, wav) in enumerate(zip(group, wavs), start + 1):
+                if path.is_file():
+                    continue
+                samples = np.asarray(wav, dtype=np.float32)
+                if samples.ndim != 1 or not samples.size or not np.isfinite(samples).all():
+                    raise ValueError(f"Invalid audio in chunk {number}")
+                if (samples.size >= (recipe["max_new_tokens"] - 1) * samples_per_token
+                        if custom_voice else len(samples) / rate >= 180):
+                    raise RuntimeError(f"Chunk {number} may have hit the token cap; split its text further")
+                peak = float(np.max(np.abs(samples)))
+                if peak > .95:
+                    samples *= .95 / peak
+                temp = path.with_suffix(".partial.wav")
+                sf.write(temp, samples, rate, subtype="PCM_16")
+                temp.replace(path)
+    except torch.cuda.OutOfMemoryError as error:
+        raise RuntimeError(
+            "GPU memory exhausted. Free GPU memory and retry to resume, or use "
+            "--batch-size 1 --decoder-device cpu for a separate low-memory render."
+        ) from error
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("input", type=Path)
+    parser.add_argument("--out", type=Path, required=True)
+    profiles = parser.add_mutually_exclusive_group()
+    profiles.add_argument("--profile", default="wizard", help="Saved voice profile (default: wizard)")
+    profiles.add_argument("--profile-file", type=Path, help="Saved voice profile JSON")
+    parser.add_argument("--chunk-words", type=int, help="Maximum words per resumable chunk")
+    parser.add_argument("--paragraph-pause", type=float, help="Seconds of silence at blank-line breaks")
+    add_performance_options(parser)
+    parser.add_argument("--preview-chunks", type=int, help="Render only the first N chunks")
+    parser.add_argument("--plan-only", action="store_true", help="Check text/chunking without loading the model")
+    args = parser.parse_args()
+    profile = load_profile_file(args.profile_file) if args.profile_file else load_profile(args.profile)
+    profile_name = str(args.profile_file) if args.profile_file else args.profile
+    chunk_words = args.chunk_words if args.chunk_words is not None else profile.get("chunk_words", 90)
+    if not 10 <= chunk_words <= 180:
+        parser.error("--chunk-words must be between 10 and 180")
+    text = args.input.read_text(encoding="utf-8")
+    paragraph_ends = set()
+    if args.paragraph_pause is None:
+        parts = chunks(text, limit=chunk_words)
+    else:
+        if not math.isfinite(args.paragraph_pause) or args.paragraph_pause < 0:
+            parser.error("--paragraph-pause must be a finite, nonnegative number")
+        parts = []
+        for paragraph in re.split(r"\n(?:[ \t]*\n)+", text.strip()):
+            parts.extend(chunks(paragraph, limit=chunk_words))
+            paragraph_ends.add(len(parts))
+    if args.preview_chunks is not None:
+        if args.preview_chunks < 1:
+            parser.error("--preview-chunks must be positive")
+        parts = parts[:args.preview_chunks]
+    if not parts:
+        parser.error("Input contains no narration text")
+    print(f"{len(parts)} chunks; {sum(len(p.split()) for p in parts)} words", flush=True)
+    engine_label = "fine-tuned speaker" if profile["engine"] == "custom_voice" else "fixed-reference cloning"
+    print(f"Voice profile: {profile_name} ({profile['display_name']}); {engine_label}", flush=True)
+    if args.plan_only:
+        return
+    import numpy as np
+    import soundfile as sf
+
     fingerprint = model_fingerprint(profile)
     recipe = {"workflow": "fixed-speaker-v1", "chunks": parts, "profile": profile,
               "selected_profile": profile_name, "model": profile["model"], "model_fingerprint": fingerprint,
               "max_new_tokens": 2200, "temperature": .7, "top_p": .9, "seed": 42,
               "non_streaming_mode": True,
               "note": "One pinned speaker prompt reused for every chunk; expression may still vary."}
-    key = hashlib.sha256(json.dumps(recipe, sort_keys=True).encode()).hexdigest()[:12]
+    if profile["engine"] == "custom_voice":
+        recipe.update(workflow="custom-voice-v1", note="Speaker conditioning is stored in the checkpoint.")
+    for setting in ("seed", "temperature", "top_p", "max_new_tokens"):
+        if setting in profile.get("sampling", {}):
+            recipe[setting] = profile["sampling"][setting]
     args.out.parent.mkdir(parents=True, exist_ok=True)
-    cache = args.out.parent / (args.out.stem + "-chunks-" + key)
+    if args.out.exists():
+        raise FileExistsError(f"Output already exists: {args.out}; choose another --out")
+    batch_size = args.batch_size or profile.get("batch_size", DEFAULT_BATCH_SIZE)
+    decoder_device = args.decoder_device or DEFAULT_DECODER_DEVICE
+    # Keep the original cache key for callers replaying the serial CPU-decoder recipe.
+    cache = chunk_cache_path(args.out, recipe)
+    if (batch_size, decoder_device) != (1, "cpu"):
+        workflow = "custom-voice-v1" if profile["engine"] == "custom_voice" else "fixed-speaker-v2"
+        optimized = dict(recipe, workflow=workflow, batch_size=batch_size, decoder_device=decoder_device)
+        optimized_cache = chunk_cache_path(args.out, optimized)
+        if (args.batch_size is None and args.decoder_device is None and not optimized_cache.exists()
+                and any(cache.glob("[0-9][0-9][0-9][0-9].wav"))):
+            batch_size, decoder_device = 1, "cpu"
+            print("Resuming the existing serial CPU-decoder cache", flush=True)
+        else:
+            recipe, cache = optimized, optimized_cache
+    print(f"Batch size: {batch_size}; audio decoder: {decoder_device.upper()}", flush=True)
     cache.mkdir(exist_ok=True)
     (cache / "recipe.json").write_text(json.dumps(recipe, indent=2), encoding="utf-8")
     (cache / "spoken-text.txt").write_text("\n\n".join(parts) + "\n", encoding="utf-8")
-    if args.out.exists():
-        raise FileExistsError(f"Output already exists: {args.out}; choose another --out")
-    torch.set_num_threads(4)
-    model = Qwen3TTSModel.from_pretrained(str(ROOT / recipe["model"]), device_map="cuda:0",
-        dtype=torch.float16, attn_implementation="sdpa", local_files_only=True)
-    model.model.speech_tokenizer.model.to(device="cpu", dtype=torch.float32)
-    model.model.speech_tokenizer.device = torch.device("cpu")
-    torch.cuda.empty_cache()
-    prompt = clone_prompt(model, profile, fingerprint)
-    rate = None
-    for number, part in enumerate(parts, 1):
-        path = cache / f"{number:04d}.wav"
-        if path.exists():
-            continue
-        print(f"Rendering {number}/{len(parts)}", flush=True)
-        torch.manual_seed(recipe["seed"])
-        with torch.inference_mode():
-            wavs, rate = model.generate_voice_clone(text=part, language="English", voice_clone_prompt=prompt,
-                non_streaming_mode=True, max_new_tokens=recipe["max_new_tokens"],
-                do_sample=True, top_p=recipe["top_p"], temperature=recipe["temperature"])
-        samples = np.asarray(wavs[0], dtype=np.float32)
-        if not samples.size or not np.isfinite(samples).all():
-            raise ValueError(f"Invalid audio in chunk {number}")
-        # Stop on output near the codec-token cap rather than silently joining a likely cutoff.
-        if len(samples) / rate >= 180:
-            raise RuntimeError(f"Chunk {number} may have hit the token cap; split its text further")
-        peak = float(np.max(np.abs(samples)))
-        if peak > .95:
-            samples *= .95 / peak
-        temp = path.with_suffix(".partial.wav")
-        sf.write(temp, samples, rate, subtype="PCM_16")
-        temp.replace(path)
+    render_chunks(cache, recipe, batch_size, decoder_device)
+    sentence_pauses = "sentence_pauses" in profile.get("finish", {})
+    if sentence_pauses:
+        subprocess.run([str(CPU_PYTHON), "-m", "voice.pauses", str(cache.resolve())], cwd=ROOT, check=True)
     temp = args.out.with_suffix(".partial.wav")
     rate = sf.info(cache / "0001.wav").samplerate
     with sf.SoundFile(temp, "w", samplerate=rate, channels=1, subtype="PCM_16", format="WAV") as sink:
         for number in range(1, len(parts) + 1):
-            samples, chunk_rate = sf.read(cache / f"{number:04d}.wav", dtype="float32")
+            source = cache / f"{number:04d}.wav"
+            paced = cache / f"{number:04d}-paced.wav"
+            if sentence_pauses and paced.exists():
+                source = paced
+            samples, chunk_rate = sf.read(source, dtype="float32")
             if chunk_rate != rate or samples.ndim != 1:
                 raise ValueError("Inconsistent chunk audio")
             sink.write(samples)
             if number < len(parts):
-                sink.write(np.zeros(round(.6 * rate), dtype=np.float32))
-    temp.replace(args.out)
+                pause = args.paragraph_pause if number in paragraph_ends else .6
+                sink.write(np.zeros(round(pause * rate), dtype=np.float32))
+    if "finish" in profile:
+        finished = args.out.with_suffix(".finished.partial.wav")
+        try:
+            finish_audio(temp, finished, profile["finish"], rate)
+            if sf.info(finished).frames == 0:
+                raise ValueError("Voice finishing produced empty audio")
+            finished.replace(args.out)
+        finally:
+            temp.unlink(missing_ok=True)
+            finished.unlink(missing_ok=True)
+    else:
+        temp.replace(args.out)
     args.out.with_suffix(".json").write_text(json.dumps({"status": "complete", "recipe": recipe,
         "audio_seconds": sf.info(args.out).duration, "chunk_cache": str(cache)}, indent=2), encoding="utf-8")
     print(f"Saved {args.out.resolve()} ({sf.info(args.out).duration / 60:.1f} minutes)", flush=True)

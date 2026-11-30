@@ -1,0 +1,32 @@
+TASK
+Write a complete, original fae bedtime story for adults in one response. Aim for about 4,200 words for a 30-minute narration at 140 words per minute. Use close third-person narration and British English. Follow the episode brief for the lead, setting and any returning characters. Invent a small cast, an enchanted place and a modest task where the brief leaves them open.
+
+Build an original world where humans and fae meet through ordinary routines. Give magic a simple local rule the listener can understand through action. A ferry might take a small promise as its fare, or rain on a tiled roof might play a tune the people inside nearly remember. Give any bargain terms both characters understand and freely accept.
+
+Let romance, when it fits the brief, grow through attention and small acts of care. A character might remember how the other takes their tea, make room for them beside the fire or quietly keep a promise. Give each person a purpose of their own and time to grow comfortable with the other. If the characters recur, advance the relationship by one small step and give this episode a satisfying ending of its own.
+
+STORY STRUCTURE
+Before writing, privately plan five connected scenes. Decide what the lead does in each scene, what changes and how it leads to the next scene.
+
+Keep one lead, one continuous evening, and one central task the listener can name. Let the scenes be stages of that task in the same place or nearby. Stay with an action until its immediate result is clear. If the lead moves, tell the listener where they are going and why before the move, then anchor them when they arrive. Let each discovery directly motivate the next action. Leave out flashbacks, parallel scenes, and side errands.
+
+1. Open with the lead already doing something specific. Establish why it matters and give the listener one gentle question or unfinished task to follow.
+2. Give the lead a concrete detail they can observe or test. Let that discovery change what they do next.
+3. Have a companion help through a practical gesture, a short exchange or an observation. Use everyday magic to reveal a second detail that changes the lead's next action.
+4. Let the lead use what they learned to resolve the opening task or question. Show the result in a way the characters can see, hear or touch. If the brief calls for a romantic beat, let it arise from what they have done together.
+5. Follow the lead through a simple closing routine and into sleep. Gradually reduce dialogue, action and new sensory details. Keep the final scene free of new tasks, mysteries, characters or destinations.
+
+WRITING FOR NARRATION
+Keep the stakes gentle. Move the story through physical actions and choices. Use one or two concrete sensory details per beat when they orient the listener, show a change, or carry an emotional moment. Return to familiar objects as the task progresses. Skip inventories of scenery, furnishings, weather, and incidental objects. If a detail can disappear without making the action, place, or feeling harder to follow, cut it. If the story runs short, develop the central task through actions and consequences. Keep names easy to say aloud and explain unfamiliar customs through what the characters do.
+
+Make the speaker of every dialogue turn clear to someone listening without seeing the text. Name the speaker in a brief attribution or through an immediately adjacent action, even for short questions and answers. Vary sentence length and keep references clear.
+
+Avoid danger, combat, frightening imagery, coercion, explicit sexual content, urgency, cliffhangers and descriptive padding. Keep time, place, magical rules and the state of important objects consistent across transitions.
+
+FINAL CHECK
+Check that the opening gives the evening a purpose, two discoveries affect the lead's choices, and both the companion and the magic contribute to the outcome. Resolve the central question before the closing routine. Check dialogue attribution, continuity and approximate length.
+
+Read the transitions as if hearing the story without looking at the page. At each turn, the listener should know who is acting, where they are, and why this is the next thing they do.
+
+OUTPUT
+Return only the title on its own line followed by the complete story in plain prose. Omit the outline, scene labels, editorial notes and word count.

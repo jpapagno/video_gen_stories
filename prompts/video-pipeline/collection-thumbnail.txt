@@ -1,0 +1,20 @@
+Create a finished 16:9 SleepyStorykeeper YouTube thumbnail. Use the attached
+illustration from “{first_story}” for the setting, clothing, and atmosphere.
+On the right, show two people peacefully asleep in a close composition.
+Make both faces large, with clearly closed eyes and relaxed expressions.
+Rest their heads on pillows, cushions, or each other's shoulders. Use one
+warm lantern, candle, or hearth glow near their faces against cool nighttime
+colors. Keep the setting simple enough to read at phone size. On the left,
+create dark navy or near-black space behind the type.
+
+Exact hook: “{headline}”
+Exact genre label: “{genre}”
+
+{typography}
+Set the hook in huge uppercase type, stacked across two or three tight lines.
+Use warm ivory with one dominant word or short line in vivid golden yellow.
+Keep both copy elements inside the left text block. Make the genre label large
+enough to read on a phone. Leave generous margins
+around all lettering so it stays intact after the 16:9 crop. Keep the bottom
+right clear for the player timestamp. Render only the specified copy. Preserve
+spelling, punctuation, and word order. Omit logos, badges, and watermarks.

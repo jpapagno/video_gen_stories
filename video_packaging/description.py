@@ -1,7 +1,7 @@
 """Short viewer-facing description format, separate from production metadata."""
 import math
 
-INTRO_NOTE = "A short settling-in introduction opens the video, followed by a quiet pause before the first story."
+INTRO_NOTE = "A short settling-in introduction is followed by a quiet pause before the first story."
 
 
 def duration_label(seconds):
@@ -14,9 +14,11 @@ def duration_label(seconds):
 
 def render_description(*, opening, seconds, experience, synopsis, intro=False,
                        channel="SleepyStorykeeper", hashtags=()):
-    paragraphs = [f"{opening.strip()} Enjoy {duration_label(seconds)} of {experience.strip()}"]
+    listening = (f"Enjoy {duration_label(seconds)} of {experience.strip()}" if seconds is not None
+                 else f"Settle in for {experience.strip()}")
+    paragraphs = [f"{opening.strip()} {listening}"]
     if intro:
-        paragraphs.append(INTRO_NOTE)
+        paragraphs.append(intro if isinstance(intro, str) else INTRO_NOTE)
     paragraphs += [synopsis.strip(),
                    f"Subscribe to {channel} for gentle stories, quiet adventures and restful nights."]
     if hashtags:

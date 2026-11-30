@@ -1,0 +1,31 @@
+{
+  "display_name": "Bookkeeper V1",
+  "engine": "voice_clone",
+  "reference_audio": "assets/voices/bookkeeper-v1/reference.wav",
+  "reference_text": "Like a sound you are not quite sure you heard, that you find yourself listening for again without meaning to.",
+  "reference_sha256": "e7eefca065c4bfc3d3abb5122e803be8d1219dc8c282ba66ee9499160ce132ac",
+  "model": "media/qwen/Base",
+  "sampling": {
+    "seed": 117,
+    "temperature": 0.7,
+    "top_p": 0.9
+  },
+  "source": "https://www.youtube.com/watch?v=2Zb4xrM2MVM&t=600s",
+  "source_reference_seconds": [
+    599.45,
+    608.1
+  ],
+  "finish": {
+    "equalizer": {
+      "frequency_hz": 2800,
+      "q": 0.7,
+      "gain_db": 4
+    },
+    "high_shelf": {
+      "frequency_hz": 4500,
+      "q": 0.7,
+      "gain_db": 4
+    }
+  },
+  "selected_candidate": "near-seed117-eq-natural"
+}

@@ -1,0 +1,10 @@
+{
+  "base_model": "Qwen/Qwen3-TTS-12Hz-1.7B-Base",
+  "upstream_training_revision": "022e286b98fbec7e1e916cb940cdf532cd9f488e",
+  "adapter_checkpoint": "adapter-epoch-2.safetensors",
+  "adapter_rank": 16,
+  "adapter_scale": 2,
+  "speaker": "bookkeeper",
+  "base_revision": "fd4b254389122332181a7c3db7f27e918eec64e3",
+  "adapter_sha256": "00f3970175754c2620edeb61376d972690b0db62781604a07f1f708bd54942fe"
+}

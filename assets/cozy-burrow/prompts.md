@@ -1,0 +1,15 @@
+# Cozy Burrow opening artwork prompts
+
+The built-in ImageGen tool produced the watercolor-and-gouache illustrations. The layout and character references carry through the sequence.
+
+- `exterior.png` — A wide woodland slope at blue-violet dusk. A large old tree with exposed roots shelters a dark, open fox burrow slightly right of center. Warm amber light spills onto a clear path. Tawny mushrooms, autumn leaves, and a small crescent moon frame a low, fox-eye-level view. Leave the path clear for the animated fox.
+- `interior.png` — A low-angle view of an earthen family home in subdued firelight. Curving roots overhead, a rose quilt, a fireplace on the far left, a walnut record player on a low table near the middle, and a moss-green chair with an open book to the right. Leave space on the floor for the figures.
+- `fox.png` — A transparent walking cutout of a small adult russet fox in a sage knit cardigan, with drowsy brown eyes, a cream muzzle, and a full cream-tipped tail. Side three-quarter view, facing right. Show the entire figure, including both paws and feet.
+- `record.png` — Match the walnut player from the interior. In an oblique close-up, a small russet paw in a sage sleeve reaches for the brass tonearm. The vinyl is dark with fine grooves and a muted ochre leaf label. Soft reflections from the hearth.
+- `read.png` — Preserve the earthen room, fire, record player, and chair. Seat the fox from the character plate with a large open book. Three smaller fox cubs sit on the mauve quilt, one attentive, one drowsy, and one curled up asleep. Keep the book pages blank for the transition.
+- `book.png` — Look down onto an open storybook from the fox's lap. The fox's paws and sage sleeves hold the edges. Cream paper fills the frame, with room for a landscape to appear in the middle.
+- `story.png` — An original magical school and observatory across a still lake at dusk. Rounded roofs, a tiny bridge, a few amber windows, and soft autumn mist. Use deep indigo, pine, and pale gold.
+- `elder-fox.png` — A transparent production sprite of an elderly European red fox in strict side profile. Give him a long natural quadruped silhouette, a smaller eye and silvery brow and cheek, dark paws, and a short sage knit vest. Keep the tail and neutral legs distinct for animation.
+- `elder-read.png` — Preserve the earthen room, fire, record player, and chair. Seat the elderly, long-muzzled fox from the character reference in the chair with his paws on an open book. Three kits gather on a rose quilt, one watching and two sleepy. Use tactile gouache, watercolor, and warm burrow firelight.
+- `elder-seated-empty.png` — In the elder reading illustration, remove the three kits and reconstruct the empty rose quilt. Preserve the set, elderly fox, book, and camera perspective for compositing.
+- `fox-kit.png` — Match the burrow kits in painted texture, rounded muzzle, cream tail tip, and warm rust fur. Show one young quadruped in strict side profile, with four distinct paws and a real transparent background.

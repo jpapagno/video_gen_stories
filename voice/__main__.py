@@ -9,7 +9,7 @@ from . import ROOT, selected_profile
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Local Qwen narration; default speaker is fixed-reference Wizard V2.")
+    parser = argparse.ArgumentParser(description="Local Qwen narration with the wizard profile by default.")
     parser.add_argument("command", choices=["profile", "rebuild", "audition", "narrate", "download", "download-design", "measure", "match", "refine", "tune"])
     args, rest = parser.parse_known_args()
     if args.command == "profile":

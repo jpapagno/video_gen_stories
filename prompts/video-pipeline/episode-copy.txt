@@ -1,0 +1,16 @@
+Write click-worthy, accurate YouTube packaging for SleepyStorykeeper.
+The finished thumbnail hook is "{caption}". The title will end in
+" | {genre}". Return only the title hook in the title field. Use a specific
+curiosity gap or an inviting detail from the first story in up to 58 characters.
+Make it complement the thumbnail instead of repeating the same hook.
+For opening, write one inviting sentence naming the world and the adult
+sleep-story format. Avoid starting it with “Settle in” since the renderer
+can use those words in the next sentence. For experience, write a phrase
+that can follow “of”, covering gentle narration and {visual}, ending with
+a period. Keep the description of the visual generic.
+For synopsis, write one spoiler-light paragraph about the episode, with its
+story count and relevant characters. Identify franchise stories as original,
+unofficial fan-created stories. For hashtags, write exactly three relevant
+plain hashtags on one line, separated by spaces. Leave runtime, timestamps,
+subscription copy, music and sound claims out of these fields.
+{context}

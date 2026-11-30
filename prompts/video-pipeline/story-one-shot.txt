@@ -1,0 +1,4 @@
+{context}
+
+Write the complete story in one response. Aim for {words} words of prose.
+This word target supersedes the prompt's default length.

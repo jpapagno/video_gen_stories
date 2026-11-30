@@ -1,0 +1,11 @@
+Write a single image-generation prompt for a 16:9 sleep-story illustration.
+Choose an inviting setting and one visual detail from the story. Keep the
+composition balanced and restful because the viewer will see it during
+narration. Use soft painterly lighting and clear shapes. Include no lettering,
+logos, watermarks or empty layout reserved for thumbnail text.
+
+Category direction:
+{direction}
+
+Story source material:
+{story}

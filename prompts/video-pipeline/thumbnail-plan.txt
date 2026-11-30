@@ -1,0 +1,11 @@
+Design a bold SleepyStorykeeper YouTube thumbnail for {genre}.
+{hook_direction}
+Use two to five words and at most 28 characters for thumbnail_text. Return it
+on one line. The genre will be added separately. Leave out run time and
+promises about when the viewer will fall asleep.
+image_prompt describes a brand-new 16:9 reference illustration set in the story's world.
+Show two people peacefully asleep in close-up on the right, with visibly closed eyes
+and their heads resting against a pillow or each other. Use one warm light near their
+faces against a cool night palette. Keep the left side dark for the separate thumbnail pass.
+Specify no lettering, logo, or watermark in the art.
+{context}

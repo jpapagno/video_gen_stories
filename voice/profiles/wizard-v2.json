@@ -1,0 +1,38 @@
+{
+  "display_name": "Wizard V2",
+  "engine": "voice_clone",
+  "reference_audio": "assets/voices/wizard-v2/reference.wav",
+  "reference_text": "Ron's face was scrunched in concentration, though he hardly needed to focus much. He was, as usual, thoroughly trouncing Harry.",
+  "reference_sha256": "9b7839a81c1d36fa18d4f33585c8efb745bb0b68564008e4596ea744a963e12f",
+  "model": "media/qwen/Base",
+  "sampling": {
+    "seed": 42,
+    "temperature": 0.7,
+    "top_p": 0.9
+  },
+  "finish": {
+    "equalizer": {
+      "frequency_hz": 2800,
+      "q": 0.85,
+      "gain_db": 1.2
+    },
+    "high_shelf": {
+      "frequency_hz": 5000,
+      "q": 0.7,
+      "gain_db": -2.25
+    },
+    "sentence_pauses": {
+      "seconds": 0.55,
+      "model": "Systran/faster-whisper-base.en",
+      "revision": "3d3d5dee26484f91867d81cb899cfcf72b96be6c"
+    }
+  },
+  "source": "https://www.youtube.com/watch?v=EJ1x-KeBcuw&t=115s",
+  "audition": {
+    "text": "The last candle flickered by the window. Outside, a little rain still fell, and the castle settled into silence.",
+    "max_new_tokens": 2200,
+    "ffmpeg_version": "9.0.2",
+    "listening_lufs": -23,
+    "receipt": "outputs/voice/sleepy-shack-match/natural-preview/edge-cleanup-metrics.json"
+  }
+}

@@ -1,0 +1,10 @@
+Write one bold, click-worthy thumbnail hook for this {genre} video.
+{hook_direction}
+Use two to five words and at most 28 characters, on one line in the response.
+The design will stack the phrase and accent its strongest word or short line.
+The hook should work across the collection. The opening story supplies the
+setting for the scene with sleeping characters. The genre is added separately. Leave out
+story counts, run time, and promises about when the viewer will fall asleep.
+
+Stories in playback order:
+{stories}
