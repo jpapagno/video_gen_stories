@@ -1,4 +1,4 @@
-"""Music shared by the collection, extension and legacy renderers."""
+"""Music shared by collection assembly and the sleep-music extension."""
 from pipeline_io import ROOT
 
 MUSIC_TRACK = ROOT / "assets/music/deep-relaxation.mp3"

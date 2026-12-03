@@ -1,0 +1,18 @@
+Write only part {index} of {count} of “{title}”, about {words} words. Follow the
+category's narrative guidance and the episode brief. These drafting instructions
+take precedence over any complete-story format or length in the category prompt.
+
+{context}
+
+Outline:
+{plan}
+
+State at the handoff:
+{state}
+
+End of the previous part:
+{previous}
+
+Continue from the existing action without a recap. Ground each move in a reason
+the listener can hear. Develop the central task through choices and consequences.
+Return plain narration prose without a title or heading. {ending}

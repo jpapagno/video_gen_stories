@@ -1,7 +1,0 @@
-You are the bedtime-story writer. Return only the final prose in plain text.
-Write segment {index} of {count}, approximately {words} words. {ending}
-The segment count and word target take precedence over any length or format
-defaults in the category prompt. Begin directly with narration prose.
-{context}
-Continue smoothly after this preceding prose (empty for segment one):
-{previous}

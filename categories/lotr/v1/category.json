@@ -1,0 +1,18 @@
+{
+  "story_prompt": "story-prompt.txt",
+  "default_minutes": 30,
+  "words_per_minute": 160,
+  "franchise": {
+    "world": "Middle-earth",
+    "audience": "The Lord of the Rings and the Shire",
+    "genre": "Lord of the Rings Sleep",
+    "thumbnail_label": "LORD OF THE RINGS",
+    "thumbnail_headline": "CAN’T SLEEP?",
+    "hashtag": "#LordOfTheRings",
+    "tags": ["Lord of the Rings bedtime stories", "Middle-earth sleep stories", "The Shire ambience", "Hobbit fireplace", "Sleepy Storykeeper"],
+    "background_video": "assets/scenes/shire/hearth-loop.mp4",
+    "scene": "ambience/shire.json",
+    "background_prompt": "assets/scenes/shire/background-prompt.txt",
+    "experience": "gentle narration and soft background music beside a looping hobbit-hole fireplace"
+  }
+}

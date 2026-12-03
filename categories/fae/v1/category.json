@@ -1,7 +1,6 @@
 {
   "story_prompt": "story-prompt.txt",
-  "one_shot": true,
   "default_minutes": 30,
   "packaging_direction": "Present the episode as an original fae bedtime story for adults. Highlight a specific enchanted place, gentle mystery or tender connection from the story. For the illustration, choose one concrete scene or object from the episode and use soft light and a restful composition.",
-  "words_per_minute": 140
+  "words_per_minute": 160
 }

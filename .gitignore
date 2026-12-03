@@ -57,3 +57,5 @@ outputs/*.jpg
 !/assets/voices/fine-tuned-bookkeeper-v1/adapter-epoch-2.safetensors
 !/categories/wizard/v1/reference.wav
 !/categories/wizard/v2/reference.wav
+!/assets/scenes/hogwarts/campfire-loop.mp4
+!/assets/scenes/shire/hearth-loop.mp4

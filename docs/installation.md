@@ -2,7 +2,7 @@
 
 ## Requirements
 
-Use Windows PowerShell and Python 3.13 (the existing project environment uses 3.13.5), Git, and enough disk space for several GB of model files plus generated audio/video. The narration runner requires a CUDA-capable NVIDIA GPU and a compatible driver; memory use depends on hardware and input. Other modules can run without a GPU. Node.js/npm are optional and only needed for the old browser preview.
+Use Windows PowerShell, Python 3.13, Git, and enough disk space for several GB of model files plus generated audio and video. Story writing and collection packaging use the signed-in Codex CLI. Narration requires a CUDA-capable NVIDIA GPU and a compatible driver. Install Git LFS to fetch the bundled Fine-tuned Bookkeeper V1 adapter.
 
 Clone this repository using its GitHub **Code** URL, then `cd` into the cloned folder. Run all following commands there. No environment activation is necessary.
 
@@ -16,7 +16,7 @@ py -3.13 -m venv .venv
 .venv\Scripts\python -m voice profile
 ```
 
-`requirements-production.txt` installs only the numerical/compositing and FFmpeg wrapper dependencies for this workflow. `imageio-ffmpeg` supplies the encoder binary; system FFmpeg is not required by these modules. The root `requirements.txt` is for the older measurement experiments. For optional voice analysis/cleanup, install `voice/requirements-analysis.txt`; those commands also need their original reference artifacts.
+`requirements-production.txt` installs only the image, audio processing and FFmpeg wrapper dependencies for this workflow. `imageio-ffmpeg` supplies the encoder binary; system FFmpeg is not required by these modules.
 
 ## Voice inference environment
 
@@ -36,21 +36,19 @@ Download the official [Qwen3-TTS 1.7B Base cloning model](https://huggingface.co
 .venv\Scripts\python -m voice download
 ```
 
-This uses the standard library, saves to `media/qwen/Base`, resumes partial tensor downloads and checks published LFS SHA256 hashes. It downloads the model repository's current `main` and records metadata in `download-manifest.json`; it is not pinned to an immutable revision. Keep that manifest if you need to track your exact download. Inference uses local files and does not automatically fetch missing assets. The saved synthetic Wizard reference is included under `assets/voices/wizard/`; its profile verifies the audio hash. VoiceDesign is optional and only needed to design a different voice (`python -m voice download-design`).
+The downloader resolves the current `main` revision, saves it under `media/qwen/Base`, and records the revision in `download-manifest.json`. It resumes partial tensor downloads and verifies published SHA-256 hashes. Inference uses local files.
 
-## Optional browser preview
+To use **Fine-tuned Bookkeeper V1**, follow the [pinned Base download and adapter restore commands](../voice/README.md#another-voice). This profile uses the repaired epoch-2 checkpoint and reads at 90% of its generated pace with pitch preserved. For a new speaker, follow [Clone a voice by fine-tuning](../voice/README.md#clone-a-voice-by-fine-tuning).
 
-```powershell
-npm ci
-npm run dev
-```
+## Collection media and YouTube
 
-Open the printed local URL. The old preview expects separately supplied audio at `public/media/st-louis-blues.mp3`; see [legacy notes](legacy-music-video.md). This preview is not required to export sleep-story videos.
+Put Kevin MacLeod’s “Deep Relaxation” at `assets/music/deep-relaxation.mp3` for collection assembly and the music-only ending. The repository includes the core intro at `assets/core-intro.mp4`. The [pipeline guide](pipeline.md#combine-episodes-into-a-video) explains where to attach the collection thumbnail. The campfire loop is included in the repository.
+
+Install `requirements-youtube.txt` into `.venv` if you want to upload through the script. Follow the [Google OAuth setup and channel check](pipeline.md#upload-to-youtube) before the first upload.
 
 ## Troubleshooting
 
 - Missing module: run the matching install command with the same environment's Python used to run the module.
 - Missing `media/qwen/Base`: finish the explicit model download before inference.
-- Out of GPU memory: close other GPU applications; the runner already decodes on CPU. There is no supported CPU mode for full `voice narrate`.
-- Existing output: choose a new filename. Narration, animation, assembly, preparation and packaging preserve finished outputs.
-- Missing historical WAV or report: skip `voice rebuild` and use the fresh-clone audition/narration route in the voice guide.
+- Out of GPU memory. Close other GPU applications or try `--batch-size 1 --decoder-device cpu`. Generation still runs on CUDA.
+- Existing output: choose a new filename. Use a new run ID when starting fresh.

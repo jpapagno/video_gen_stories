@@ -31,13 +31,7 @@ To use it in new episodes, set the category's `voice` to the path to that profil
 
 ## Render narration
 
-For multi-story episodes use the collection runner instead of flattening all stories into one transcript:
-
-```powershell
-.venv-qwen\Scripts\python -m voice.collection story_creator/stories/wizard-three-hours-20261117/collection.json --out outputs/voice/new-collection.wav --repeat-first
-```
-
-Each story is rendered independently with the same fixed speaker, so chunks cannot cross story boundaries. The runner reuses matching completed story renders, inserts measured gaps and writes `new-collection.chapters.json` with exact start frames and an audio hash. Repeating the opening reuses its audio rather than generating it again. This is the standard collection path for automatic chapters; the single-story `voice narrate` command remains available. Do not rerun the existing collection simply to obtain timestamps unless you intend to re-render it.
+Use [the pipeline guide](../docs/pipeline.md) to create narrated episodes and assemble a collection.
 
 From the project root after following [installation](../docs/installation.md):
 
@@ -54,7 +48,7 @@ From the project root after following [installation](../docs/installation.md):
 .venv-qwen\Scripts\python -m voice narrate episodes/my-episode/fixed-story.txt --out outputs/voice/my-episode.wav
 ```
 
-`--profile wizard` is the default. The profile pins `assets/voices/wizard/reference.wav`, its exact transcript, its SHA256 and `media/qwen/Base`. The reference is the original synthetic V2 low-rounded audition, not a recording of a real narrator. No new training is performed.
+**Fine-tuned Bookkeeper V1** is the default. Select an explicit profile with `--profile`. The historical `wizard` profile uses the synthetic V2 low-rounded reference in `assets/voices/wizard/reference.wav`.
 
 Text preparation belongs to `story_creator`; pass its fixed story. Narration does not rewrite or expand text.
 
@@ -70,7 +64,7 @@ A fixed speaker reference substantially reduces identity drift; it does not guar
 
 ## Another voice
 
-Use `--profile fine_tuned_bookkeeper_v1` for the saved [Fine-tuned Bookkeeper V1 profile](profiles/fine_tuned_bookkeeper_v1.json). It uses the repaired epoch-2 checkpoint, the Bookkeeper V2 EQ and level settings, and a pitch-preserving tempo of 0.90×.
+The saved [Fine-tuned Bookkeeper V1 profile](profiles/fine_tuned_bookkeeper_v1.json) uses the repaired epoch-2 checkpoint, the Bookkeeper V2 EQ and level settings, and a pitch-preserving tempo of 0.90×.
 
 On a fresh checkout, fetch the saved adapter with Git LFS, download the matching Qwen Base revision, and restore the merged model. The restore command checks the adapter and merged model checksums.
 
@@ -92,15 +86,6 @@ On a new machine, install the CPU production requirements and cache the pinned w
 .venv\Scripts\python -c "from faster_whisper.utils import download_model; download_model('Systran/faster-whisper-base.en', revision='3d3d5dee26484f91867d81cb899cfcf72b96be6c')"
 ```
 
-Design a short audition once, select it, save the matching audio/transcript, and create a new fixed profile following `profiles/wizard.json`. Narration rejects direction-only profiles. Optional historical tools remain available:
-
-```powershell
-.venv\Scripts\python -m voice download-design
-.venv-qwen\Scripts\python -m voice audition --variants voice/profiles/v6-source.json --out outputs/voice/new-audition
-```
-
-The old V6 cleanup/rebuild and analysis commands remain for reproducing historical auditions, not production narration. The Python `selected_profile()` helper still refers to that legacy cleanup recipe; the CLI `voice profile` displays the production Wizard speaker. `wizard-locked.json` and `clone_test.py` preserve the approved experiment and do not control the production default.
-
 ## Check background progress
 
 ```powershell
@@ -116,4 +101,4 @@ A background launch should save matching `.pid`, `.stdout.log` and `.stderr.log`
 .venv\Scripts\python -m unittest voice.test_speaker voice.test_status story_creator.test_prepare
 ```
 
-See the [walkthrough](../docs/walkthrough.md) for story, animation and assembly stages. The upstream design-once/clone-many workflow is documented by [Qwen](https://github.com/QwenLM/Qwen3-TTS).
+See the [pipeline guide](../docs/pipeline.md) for story production and collection assembly.

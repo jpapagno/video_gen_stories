@@ -8,8 +8,7 @@ import wave
 from pipeline_io import ROOT, RUNS, read, run_command, write
 from story_creator.prepare import prepare_text
 from voice.narrate import add_performance_options
-
-DEFAULT_STORY_PROFILE = "bookkeeper-v2"
+from voice.speaker import DEFAULT_STORY_PROFILE
 
 
 def wav_seconds(path):

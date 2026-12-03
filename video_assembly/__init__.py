@@ -1,1 +1,1 @@
-"""Assemble a silent looping scene and finished narration without generating either."""
+"""Render ordered sleep-story collections and inspect encoded video."""

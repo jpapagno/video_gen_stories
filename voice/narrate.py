@@ -8,7 +8,7 @@ import re
 import subprocess
 from pathlib import Path
 
-from .speaker import load_profile, load_profile_file, model_fingerprint, clone_prompt
+from .speaker import DEFAULT_STORY_PROFILE, load_profile, load_profile_file, model_fingerprint, clone_prompt
 
 
 os.environ.setdefault("HF_HUB_OFFLINE", "1")
@@ -157,7 +157,8 @@ def main():
     parser.add_argument("input", type=Path)
     parser.add_argument("--out", type=Path, required=True)
     profiles = parser.add_mutually_exclusive_group()
-    profiles.add_argument("--profile", default="wizard", help="Saved voice profile (default: wizard)")
+    profiles.add_argument("--profile", default=DEFAULT_STORY_PROFILE,
+                          help="Saved voice profile (default: %(default)s)")
     profiles.add_argument("--profile-file", type=Path, help="Saved voice profile JSON")
     parser.add_argument("--chunk-words", type=int, help="Maximum words per resumable chunk")
     parser.add_argument("--paragraph-pause", type=float, help="Seconds of silence at blank-line breaks")

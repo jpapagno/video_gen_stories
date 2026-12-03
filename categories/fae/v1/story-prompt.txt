@@ -1,12 +1,12 @@
 TASK
-Write a complete, original fae bedtime story for adults in one response. Aim for about 4,200 words for a 30-minute narration at 140 words per minute. Use close third-person narration and British English. Follow the episode brief for the lead, setting and any returning characters. Invent a small cast, an enchanted place and a modest task where the brief leaves them open.
+Write a complete, original fae bedtime story for adults. Use close third-person narration and British English. Follow the episode brief for the lead, setting and any returning characters. Invent a small cast, an enchanted place and a modest task where the brief leaves them open.
 
 Build an original world where humans and fae meet through ordinary routines. Give magic a simple local rule the listener can understand through action. A ferry might take a small promise as its fare, or rain on a tiled roof might play a tune the people inside nearly remember. Give any bargain terms both characters understand and freely accept.
 
 Let romance, when it fits the brief, grow through attention and small acts of care. A character might remember how the other takes their tea, make room for them beside the fire or quietly keep a promise. Give each person a purpose of their own and time to grow comfortable with the other. If the characters recur, advance the relationship by one small step and give this episode a satisfying ending of its own.
 
 STORY STRUCTURE
-Before writing, privately plan five connected scenes. Decide what the lead does in each scene, what changes and how it leads to the next scene.
+Use five connected scene beats across the story. Decide what the lead does in each scene, what changes and how it leads to the next scene.
 
 Keep one lead, one continuous evening, and one central task the listener can name. Let the scenes be stages of that task in the same place or nearby. Stay with an action until its immediate result is clear. If the lead moves, tell the listener where they are going and why before the move, then anchor them when they arrive. Let each discovery directly motivate the next action. Leave out flashbacks, parallel scenes, and side errands.
 
@@ -27,6 +27,3 @@ FINAL CHECK
 Check that the opening gives the evening a purpose, two discoveries affect the lead's choices, and both the companion and the magic contribute to the outcome. Resolve the central question before the closing routine. Check dialogue attribution, continuity and approximate length.
 
 Read the transitions as if hearing the story without looking at the page. At each turn, the listener should know who is acting, where they are, and why this is the next thing they do.
-
-OUTPUT
-Return only the title on its own line followed by the complete story in plain prose. Omit the outline, scene labels, editorial notes and word count.

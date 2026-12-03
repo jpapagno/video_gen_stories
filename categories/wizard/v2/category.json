@@ -1,0 +1,6 @@
+{
+  "story_prompt": "story-prompt.txt",
+  "default_minutes": 30,
+  "packaging_direction": "Use Hogwarts or Harry Potter where the setting supports it. Highlight a specific cozy mystery or hidden detail. Keep promises gentle and describe the story as original and unofficial.",
+  "words_per_minute": 160
+}

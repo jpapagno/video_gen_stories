@@ -1,31 +1,33 @@
 """Shared thumbnail and title direction for SleepyStorykeeper."""
 
 SLEEP_HOOK = (
-    "Speak directly to someone who wants to fall asleep. Use a short question or invitation with "
-    "an unmistakable sleep cue, such as ‘CAN’T SLEEP?’, ‘FALL ASLEEP’, or ‘DRIFT OFF’. "
+    "Speak directly to someone who wants to fall asleep. Prefer ‘CAN’T SLEEP?’ or use "
+    "another short hook with an unmistakable sleep cue, such as ‘FALL ASLEEP’ or ‘DRIFT OFF’. "
     "Choose words that are immediately readable at phone size. Keep story names and plot details out of the hook."
 )
 
+THUMBNAIL_TYPOGRAPHY = (
+    "Use a heavy condensed block serif for the hook, with thick strokes that stay clear at phone size. "
+    "Put the genre label directly below it in a smaller bold cream serif."
+)
 
-def thumbnail_direction(categories, count):
+
+def thumbnail_direction(categories, count, *, franchise=None):
     plural = "Stories" if count > 1 else "Story"
     category = next(iter(categories)) if len(categories) == 1 else None
-    if category == "wizard":
+    if franchise:
+        genre = f"{franchise['genre']} {plural}"
+        label = franchise["thumbnail_label"]
+    elif category == "wizard":
         genre = f"Harry Potter Sleep {plural}"
         label = "HARRY POTTER"
-        typography = ("Use an Anton-style heavy condensed sans serif for the hook. "
-                      "Use a bold Cinzel-style serif for the genre label directly below it.")
     elif category == "fae":
         genre = f"ACOTAR-Inspired Sleep {plural}"
         label = genre.upper()
-        typography = ("Use a heavy high-contrast display serif for the hook and put the genre label "
-                      "in a smaller bold serif directly below it.")
     else:
         genre = f"{'Fantasy ' if categories == {'wizard', 'fae'} else ''}Sleep {plural}"
         label = genre.upper()
-        typography = ("Use a heavy condensed sans serif for the hook with a smaller "
-                      "high-contrast serif genre label directly below it.")
-    return genre, label, typography, SLEEP_HOOK
+    return genre, label, THUMBNAIL_TYPOGRAPHY, SLEEP_HOOK
 
 
 def thumbnail_headline(value):

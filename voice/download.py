@@ -7,8 +7,8 @@ from urllib.parse import quote
 import urllib.request
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1] / "media/qwen/VoiceDesign"
-REPO = "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign"
+ROOT = Path(__file__).resolve().parents[1] / "media/qwen/Base"
+REPO = "Qwen/Qwen3-TTS-12Hz-1.7B-Base"
 
 
 def fetch(path, revision="main"):
@@ -62,16 +62,7 @@ def fetch(path, revision="main"):
     print(f"Saved {path} ({total} bytes)", flush=True)
 
 
-def install(kind="base", revision="main"):
-    global ROOT, REPO
-    if kind == "base":
-        ROOT = Path(__file__).resolve().parents[1] / "media/qwen/Base"
-        REPO = "Qwen/Qwen3-TTS-12Hz-1.7B-Base"
-    elif kind == "design":
-        ROOT = Path(__file__).resolve().parents[1] / "media/qwen/VoiceDesign"
-        REPO = "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign"
-    else:
-        raise ValueError("Unknown model kind")
+def install(revision="main"):
     with urllib.request.urlopen(
         f"https://huggingface.co/api/models/{REPO}/revision/{quote(revision, safe='')}?blobs=true",
         timeout=60,
@@ -97,7 +88,6 @@ def install(kind="base", revision="main"):
 if __name__ == "__main__":
     import argparse
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--kind", choices=["base", "design"], default="base")
     parser.add_argument("--revision", default="main", help="Hugging Face revision to download")
     args = parser.parse_args()
-    install(args.kind, args.revision)
+    install(args.revision)

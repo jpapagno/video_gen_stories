@@ -1,5 +1,7 @@
-Create a finished 16:9 SleepyStorykeeper YouTube thumbnail. Use the attached
-illustration from “{first_story}” for the setting, clothing, and atmosphere.
+Create a finished 16:9 SleepyStorykeeper YouTube thumbnail. Draw the setting,
+clothing, and atmosphere from the genre and first story.
+First story: “{first_story}”
+Story brief: {first_brief}
 On the right, show two people peacefully asleep in a close composition.
 Make both faces large, with clearly closed eyes and relaxed expressions.
 Rest their heads on pillows, cushions, or each other's shoulders. Use one
@@ -12,7 +14,8 @@ Exact genre label: “{genre}”
 
 {typography}
 Set the hook in huge uppercase type, stacked across two or three tight lines.
-Use warm ivory with one dominant word or short line in vivid golden yellow.
+Use warm ivory and put the strongest sleep word or short line in vivid golden
+yellow. For “CAN’T SLEEP?”, stack ivory “CAN’T” above yellow “SLEEP?”.
 Keep both copy elements inside the left text block. Make the genre label large
 enough to read on a phone. Leave generous margins
 around all lettering so it stays intact after the 16:9 crop. Keep the bottom

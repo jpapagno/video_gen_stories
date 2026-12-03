@@ -5,6 +5,7 @@ import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+DEFAULT_STORY_PROFILE = "fine_tuned_bookkeeper_v1"
 
 
 def sha256(path):

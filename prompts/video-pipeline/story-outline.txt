@@ -1,5 +1,0 @@
-Plan a continuous low-stakes bedtime story in {count} segments of around
-{words} words each. Return only a compact outline, one numbered beat per
-segment and a short description of the cast and setting. Resolve the quiet
-question or task in the final segment and keep narrative continuity.
-{context}

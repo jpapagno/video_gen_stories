@@ -1,4 +1,4 @@
-"""Create an episode's transcript, narration and artwork."""
+"""Create an episode's transcript and narration."""
 import sys
 
 from video_pipeline import main

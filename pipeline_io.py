@@ -72,10 +72,11 @@ def codex_job(folder, name, prompt, *, schema=None, model=None, reasoning=None, 
     return response
 
 
-def packaging_fields(folder, name, prompt, fields, *, image=None):
+def packaging_fields(folder, name, prompt, fields, *, image=None, model=None, reasoning=None):
     schema = {"type": "object", "properties": {key: {"type": "string"} for key in fields},
               "required": list(fields), "additionalProperties": False}
-    result = json.loads(codex_job(folder, name, prompt, schema=schema, image=image))
+    result = json.loads(codex_job(folder, name, prompt, schema=schema, image=image,
+                                  model=model, reasoning=reasoning))
     for key in fields:
         if not isinstance(result.get(key), str) or not result[key].strip():
             raise ValueError(f"{name} must supply {key}")

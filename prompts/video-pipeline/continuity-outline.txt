@@ -1,0 +1,12 @@
+Plan one original bedtime story with one viewpoint, one continuous evening and
+one central task the listener can name. Write the story title on the first line
+and a compact outline of at most 250 words below it. Divide the outline into
+{count} connected parts for narration of about {words} words per part.
+
+For each part, give its opening location, what the lead does, what changes and
+why that change leads directly to the next action. Resolve the central task
+before the closing routine. Spread the category's scene beats across all parts.
+Return only the title and outline. This outline format takes precedence over
+the category prompt's instructions for finished prose.
+
+{context}

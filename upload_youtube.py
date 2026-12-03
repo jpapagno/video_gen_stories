@@ -16,12 +16,14 @@ SCOPES = [
     "https://www.googleapis.com/auth/youtube.upload",
     "https://www.googleapis.com/auth/youtube.readonly",
 ]
+MANAGE_SCOPE = "https://www.googleapis.com/auth/youtube.force-ssl"
+VISIBILITIES = ("private", "unlisted", "public")
 CHUNK_SIZE = 16 * 1024 * 1024
 CHANNEL = "UCgbm5KEcRjVFZgzuEDbcYkQ"
 THUMBNAIL_MAX_BYTES = 50_000_000
 
 
-def connect(client, token):
+def connect(client, token, scopes=SCOPES):
     try:
         from google.auth.transport.requests import AuthorizedSession
         from google.oauth2.credentials import Credentials
@@ -31,7 +33,7 @@ def connect(client, token):
 
     if token.exists():
         try:
-            credentials = Credentials.from_authorized_user_file(str(token), SCOPES)
+            credentials = Credentials.from_authorized_user_file(str(token), scopes)
         except ValueError as exc:
             raise ValueError(f"Invalid OAuth token at {token}. Authorize again using a new --token path.") from exc
     else:
@@ -41,7 +43,7 @@ def connect(client, token):
         config = read_json(client)
         if not isinstance(config, dict) or not config.get("installed"):
             raise ValueError("The OAuth client JSON must be for a Google Cloud Desktop app.")
-        flow = InstalledAppFlow.from_client_secrets_file(str(client), SCOPES)
+        flow = InstalledAppFlow.from_client_secrets_file(str(client), scopes)
         credentials = flow.run_local_server(port=0)
         token.parent.mkdir(parents=True, exist_ok=True)
         write_json(token, json.loads(credentials.to_json()))
@@ -55,7 +57,7 @@ def request(session, method, url, expected=(200,), **kwargs):
         response = session.request(method, url, timeout=(15, 120), allow_redirects=False, **kwargs)
     except RefreshError as exc:
         raise ValueError("YouTube OAuth could not refresh the token. "
-                         "Run --check with a new --token path to sign in again.") from exc
+                         "Rerun with a new --token path to sign in again.") from exc
     except OSError as exc:
         raise ValueError("Network request failed. Rerun the same command to resume.") from exc
     if response.status_code not in expected:
@@ -63,7 +65,7 @@ def request(session, method, url, expected=(200,), **kwargs):
             message = response.json()["error"]["message"]
         except (ValueError, KeyError, TypeError):
             message = response.reason
-        if method == "PUT" and response.status_code in (404, 410):
+        if method == "PUT" and response.status_code in (404, 410) and urlsplit(url).path.startswith("/upload/"):
             message = "Upload session unavailable. Check Studio for the video before starting another upload."
         raise ValueError(f"YouTube returned HTTP {response.status_code}: {message}")
     return response
@@ -146,7 +148,10 @@ def run(args):
         with lock_handle:
             lock_handle.write(f"{os.getpid()}\n")
             lock_handle.flush()
-            upload(args, folder, receipt)
+            if args.set_visibility:
+                set_visibility(args, receipt)
+            else:
+                upload(args, folder, receipt)
     finally:
         lock.unlink()
 
@@ -166,6 +171,34 @@ def report(session, video_id, channel_id):
     if status["uploadStatus"] in ("failed", "rejected", "deleted") or processing in ("failed", "terminated"):
         reason = details.get("processingFailureReason") or status.get("failureReason") or status.get("rejectionReason")
         raise ValueError(f"YouTube could not process this upload ({reason or processing})")
+    return status
+
+
+def set_visibility(args, receipt):
+    if not receipt.is_file():
+        raise ValueError("No upload receipt exists for this collection")
+    state = read_json(receipt)
+    video_id = state.get("video_id")
+    if not video_id:
+        raise ValueError("Finish the upload before changing its visibility")
+    if state["channel_id"] != args.channel_id:
+        raise ValueError("The saved upload belongs to a different channel")
+
+    with connect(args.client, args.token, [MANAGE_SCOPE]) as session:
+        check_channel(session, args.channel_id)
+        status = report(session, video_id, args.channel_id)
+        if status["privacyStatus"] != args.set_visibility:
+            # YouTube replaces writable status fields when updating the status part.
+            preserved = ("license", "embeddable", "publicStatsViewable")
+            updated = {key: status[key] for key in preserved if key in status}
+            updated["privacyStatus"] = args.set_visibility
+            request(session, "PUT", f"{API}/videos", params={"part": "status"},
+                    json={"id": video_id, "status": updated})
+            status = report(session, video_id, args.channel_id)
+        state["visibility"] = status["privacyStatus"]
+        write_json(receipt, state)
+        if state["visibility"] != args.set_visibility:
+            raise ValueError(f"YouTube kept the video {state['visibility']}")
 
 
 def upload_files(folder, thumbnail_override=None):
@@ -199,7 +232,7 @@ def upload(args, folder, receipt):
     stat = video.stat()
 
     state = read_json(receipt) if receipt.exists() else {}
-    visibility = args.visibility or state.get("visibility", "private")
+    visibility = args.visibility or state.get("visibility", "public")
     made_for_kids = args.made_for_kids if args.made_for_kids is not None else state.get("made_for_kids", False)
     metadata = {
         "snippet": {"title": title, "description": description, "categoryId": "24"},
@@ -233,17 +266,23 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("collection", type=identifier)
     parser.add_argument("--client", type=Path, default=ROOT / ".youtube" / "client.json")
-    parser.add_argument("--token", type=Path, default=ROOT / ".youtube" / "token.json")
+    parser.add_argument("--token", type=Path)
     parser.add_argument("--channel-id", default=CHANNEL, help="Expected channel (defaults to SleepyStoryKeeper)")
-    parser.add_argument("--visibility", choices=("private", "unlisted", "public"), help="Default for a new upload: private")
+    parser.add_argument("--visibility", choices=VISIBILITIES, help="Default for a new upload: public")
     parser.add_argument("--made-for-kids", action=argparse.BooleanOptionalAction,
                         help="Default for a new upload: adult sleep-story audience")
     parser.add_argument("--thumbnail", type=Path, help="Use a selected JPEG instead of the packaged thumbnail")
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--status", action="store_true", help="Check an existing upload without changing it")
+    modes.add_argument("--set-visibility", choices=VISIBILITIES, help="Change the visibility of an existing upload")
     modes.add_argument("--dry-run", action="store_true", help="Validate the package offline")
     modes.add_argument("--check", action="store_true", help="Validate the package and OAuth channel without uploading")
     args = parser.parse_args()
+    if args.set_visibility and (args.visibility or args.made_for_kids is not None or args.thumbnail):
+        parser.error("--set-visibility only changes visibility and cannot be combined with upload options")
+    if args.token is None:
+        token_name = "token-manage.json" if args.set_visibility else "token.json"
+        args.token = ROOT / ".youtube" / token_name
     try:
         run(args)
     except (OSError, ValueError, KeyError) as exc:

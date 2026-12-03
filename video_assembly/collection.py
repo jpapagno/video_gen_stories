@@ -7,7 +7,7 @@ import wave
 
 import imageio_ffmpeg
 
-from .__main__ import video_info
+from .media import video_info
 
 FPS = 24
 SIZE = "1920:1080"
@@ -25,10 +25,11 @@ def seconds(path):
         return wav.getnframes() / wav.getframerate()
 
 
-def render(config, folder):
+def render(config, folder, *, preview=False):
     core, welcome, music = (config[key] for key in ("core_intro", "welcome", "music"))
-    stories = config["stories"]
-    output = folder / "final.mp4"
+    stories = config["stories"][:1] if preview else config["stories"]
+    background = config.get("background_video")
+    output = folder / ("preview.mp4" if preview else "final.mp4")
     partial = output.with_suffix(".partial.mp4")
     source_seconds = round(video_info(core)["duration"] * FPS) / FPS
     opening_seconds = max(source_seconds, OPENING_HOLD + PICTURE_FADE)
@@ -44,8 +45,12 @@ def render(config, folder):
     command = [imageio_ffmpeg.get_ffmpeg_exe(), "-hide_banner", "-loglevel", "warning",
                "-y", "-filter_complex_threads", "2", "-i", core, "-i", welcome,
                "-stream_loop", "-1", "-i", music]
+    if background:
+        command += ["-stream_loop", "-1", "-i", background]
     for story in stories:
-        command += ["-framerate", str(FPS), "-i", story["art"], "-i", story["audio"]]
+        if not background:
+            command += ["-framerate", str(FPS), "-i", story["art"]]
+        command += ["-i", story["audio"]]
 
     welcome_end = WELCOME_START + welcome_seconds
     start = max(opening_seconds, welcome_end + WELCOME_TAIL)
@@ -68,28 +73,42 @@ def render(config, folder):
         chapters.append({"title": story["title"], "start_seconds": start})
         gap = GAP if index + 1 < len(stories) else 0
         end = start + duration + gap
-        image_at = 0 if index == 0 else start
-        frames = round(end * FPS) - round(image_at * FPS)
-        if index == 0:
-            frames -= round(picture_fade_at * FPS)
-        image_input = 3 + index * 2
-        filters.extend([
-            f"[{image_input}:v]{scale},fps={FPS},tpad=stop_mode=clone:stop={frames - 1},"
-            f"trim=end_frame={frames},setpts=PTS-STARTPTS[still{index}]",
-            f"[{image_input + 1}:a]{STEREO},asetpts=PTS-STARTPTS"
-            f"{f',apad=pad_dur={gap}' if gap else ''}[story{index}]",
-        ])
-        video.append(f"[still{index}]")
+        if background:
+            audio_input = 4 + index
+        else:
+            image_at = 0 if index == 0 else start
+            frames = round(end * FPS) - round(image_at * FPS)
+            if index == 0:
+                frames -= round(picture_fade_at * FPS)
+            image_input = 3 + index * 2
+            audio_input = image_input + 1
+            filters.append(
+                f"[{image_input}:v]{scale},fps={FPS},tpad=stop_mode=clone:stop={frames - 1},"
+                f"trim=end_frame={frames},setpts=PTS-STARTPTS[still{index}]"
+            )
+            video.append(f"[still{index}]")
+        filters.append(
+            f"[{audio_input}:a]{STEREO},asetpts=PTS-STARTPTS"
+            f"{f',apad=pad_dur={gap}' if gap else ''}[story{index}]"
+        )
         audio.append(f"[story{index}]")
         start = end
 
-    filters.append(f"[core][still0]xfade=duration={PICTURE_FADE}:offset={picture_fade_at},"
-                   "format=yuv420p[first_video]")
-    video[0] = "[first_video]"
     total = start
+    if background:
+        frames = round(total * FPS) - round(picture_fade_at * FPS)
+        filters.extend([
+            f"[3:v]{scale},fps={FPS},trim=end_frame={frames},settb=1/{FPS},setpts=N[background]",
+            f"[core][background]xfade=duration={PICTURE_FADE}:offset={picture_fade_at},format=yuv420p[video]",
+        ])
+    else:
+        filters.append(f"[core][still0]xfade=duration={PICTURE_FADE}:offset={picture_fade_at},"
+                       "format=yuv420p[first_video]")
+        video[0] = "[first_video]"
+        filters.append(f"{''.join(video)}concat=n={len(stories)}:v=1:a=0[video]")
+
     music_seconds = total - WELCOME_START
     filters.extend([
-        f"{''.join(video)}concat=n={len(stories)}:v=1:a=0[video]",
         f"{''.join(audio)}concat=n={len(audio)}:v=0:a=1[spoken]",
         f"[2:a]{STEREO},atrim=duration={music_seconds},asetpts=PTS-STARTPTS,"
         f"volume=-21dB,afade=d=2,afade=t=out:st={max(0, music_seconds - 2)}:d=2,"
@@ -97,12 +116,13 @@ def render(config, folder):
         "[spoken][bed]amix=inputs=2:duration=first:normalize=0,"
         "alimiter=limit=0.99:level=0:latency=1[audio]",
     ])
+    render_seconds = min(total, chapters[1]["start_seconds"] + 30) if preview else total
     command += ["-filter_complex", ";".join(filters), "-map", "[video]", "-map", "[audio]",
                 "-c:v", "libx264", "-threads", "6", "-preset", "veryfast", "-crf", "19",
-                "-c:a", "aac", "-b:a", "192k", "-t", str(total), "-movflags", "+faststart", str(partial)]
+                "-c:a", "aac", "-b:a", "192k", "-t", str(render_seconds), "-movflags", "+faststart", str(partial)]
     subprocess.run(command, check=True)
     info = video_info(partial)
-    if abs(info["duration"] - total) > .25 or not info["audio_codec"]:
+    if abs(info["duration"] - render_seconds) > .25 or not info["audio_codec"]:
         raise ValueError("Collection duration or audio verification failed")
     partial.replace(output)
 
@@ -111,6 +131,7 @@ def render(config, folder):
         "welcome_fade_seconds": WELCOME_FADE, "picture_fade_start_seconds": picture_fade_at,
         "picture_fade_end_seconds": opening_seconds,
         "welcome_end_seconds": welcome_end, "welcome_tail_seconds": chapters[1]["start_seconds"] - welcome_end,
+        **({"background_video": Path(background).name} if background else {}),
         "video": info, "music": Path(music).name, "chapters": chapters, "episode_runs": [story["run_id"] for story in stories],
     }, indent=2, ensure_ascii=False), encoding="utf-8")
     return output

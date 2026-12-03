@@ -4,4 +4,6 @@ Take a moment to get comfortable. Let your shoulders soften, and give yourself a
 
 {story_world}
 
-Let the story keep you company as you drift off.
+Before you drift off, be sure to subscribe for daily sleep content and comment down below what kind of stories you want to hear.
+
+Our first story is {first_story}.

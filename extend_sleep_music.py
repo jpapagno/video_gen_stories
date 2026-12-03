@@ -11,14 +11,16 @@ from pipeline_music import MUSIC_TRACK
 
 from collection_packaging import write_collection_copy
 from pipeline_io import RUNS, identifier, read_json, run_command, write, write_json
-from video_assembly.__main__ import video_info
+from video_assembly.collection import FPS
+from video_assembly.media import video_info
 
 DEFAULT_HOURS = 8
 TARGET_SECONDS = DEFAULT_HOURS * 60 * 60
 TIMESCALE = 24000
 
 
-def extend_video(source, output, source_seconds, target_seconds=TARGET_SECONDS, *, music_offset=0):
+def extend_video(source, output, source_seconds, target_seconds=TARGET_SECONDS, *,
+                 music_offset=0, background=None, background_start=0):
     tail_seconds = target_seconds - source_seconds
     if tail_seconds <= 0:
         raise ValueError("The source video must be shorter than the target")
@@ -28,23 +30,38 @@ def extend_video(source, output, source_seconds, target_seconds=TARGET_SECONDS, 
     ffmpeg = [imageio_ffmpeg.get_ffmpeg_exe(), "-hide_banner", "-loglevel", "warning", "-y"]
     log = output.with_suffix(".extension.log")
     partial = output.with_suffix(".partial.mp4")
-    # A still needs a new frame only occasionally. Keep the original picture
-    # stream and encode a low-frame-rate hold at the same size and time base.
-    frame_count = max(1, int(tail_seconds / 8))
-    tail_rate = Fraction(frame_count * TIMESCALE, round(tail_seconds * TIMESCALE))
     fade = min(3, tail_seconds / 4)
+    picture_end = round(source_seconds * FPS) / FPS if background else source_seconds
     with tempfile.TemporaryDirectory(dir=output.parent) as directory:
         work = Path(directory)
         story_video, still, tail_video = (work / name for name in ("story.mp4", "still.png", "hold.mp4"))
         run_command([*ffmpeg, "-i", source, "-map", "0:v:0", "-c:v", "copy",
                      "-video_track_timescale", TIMESCALE, story_video], log)
-        run_command([*ffmpeg, "-sseof", "-1", "-i", source, "-frames:v", "1", "-update", "1", still], log)
-        run_command([*ffmpeg, "-loop", "1", "-framerate", str(tail_rate), "-i", still,
-                     "-frames:v", frame_count, "-vf", "setsar=1,format=yuv420p",
-                     "-c:v", "libx264", "-profile:v", "high", "-preset", "veryfast", "-crf", "19",
-                     "-g", "8", "-bf", "0", "-video_track_timescale", TIMESCALE, tail_video], log)
+        if background:
+            # Encode one cycle at the phase where narration ends, then repeat the
+            # encoded cycle without re-encoding hours of identical motion.
+            cycle = work / "cycle.mp4"
+            loop_frames = round(video_info(background)["duration"] * FPS)
+            frames_elapsed = round(source_seconds * FPS) - round(background_start * FPS)
+            phase = (frames_elapsed % loop_frames) / FPS
+            run_command([*ffmpeg, "-stream_loop", "-1", "-i", background,
+                         "-vf", f"fps={FPS},setsar=1,format=yuv420p", "-ss", str(phase),
+                         "-frames:v", loop_frames, "-c:v", "libx264", "-profile:v", "high",
+                         "-preset", "veryfast", "-crf", "19", "-bf", "0",
+                         "-g", loop_frames, "-video_track_timescale", TIMESCALE, cycle], log)
+            run_command([*ffmpeg, "-stream_loop", "-1", "-i", cycle,
+                         "-t", target_seconds - picture_end, "-c:v", "copy", "-video_track_timescale", TIMESCALE, tail_video], log)
+        else:
+            # Existing collections with artwork retain a low-frame-rate still.
+            frame_count = max(1, int(tail_seconds / 8))
+            tail_rate = Fraction(frame_count * TIMESCALE, round(tail_seconds * TIMESCALE))
+            run_command([*ffmpeg, "-sseof", "-1", "-i", source, "-frames:v", "1", "-update", "1", still], log)
+            run_command([*ffmpeg, "-loop", "1", "-framerate", str(tail_rate), "-i", still,
+                         "-frames:v", frame_count, "-vf", "setsar=1,format=yuv420p",
+                         "-c:v", "libx264", "-profile:v", "high", "-preset", "veryfast", "-crf", "19",
+                         "-g", "8", "-bf", "0", "-video_track_timescale", TIMESCALE, tail_video], log)
         joined = work / "video.ffconcat"
-        write(joined, f"ffconcat version 1.0\nfile 'story.mp4'\nduration {source_seconds}\nfile 'hold.mp4'")
+        write(joined, f"ffconcat version 1.0\nfile 'story.mp4'\nduration {picture_end}\nfile 'hold.mp4'")
         audio = (
             f"[1:a]aresample=48000,aformat=channel_layouts=stereo,apad,"
             f"atrim=duration={source_seconds},asetpts=PTS-STARTPTS[story];"
@@ -75,7 +92,8 @@ def render_extension(folder, run):
     if source_music and Path(source_music).name == MUSIC_TRACK.name:
         music_offset = max(0, source_seconds - manifest.get("welcome_start_seconds", 2))
     video = extend_video(source / "final.mp4", folder / "final.mp4", source_seconds, target_seconds,
-                         music_offset=music_offset)
+                         music_offset=music_offset, background=assembly.get("background_video"),
+                         background_start=manifest["picture_fade_start_seconds"] if assembly.get("background_video") else 0)
     extended = {**manifest, "duration_seconds": video["duration"], "video": video,
                 "sleep_music_start_seconds": source_seconds,
                 "sleep_music_seconds": round(video["duration"] - source_seconds, 2),
@@ -85,7 +103,7 @@ def render_extension(folder, run):
     for name in ("thumbnail.jpg", "packaging.json"):
         shutil.copyfile(source / name, folder / name)
     stories = assembly["stories"]
-    write_collection_copy(folder, stories, extended)
+    write_collection_copy(folder, stories, extended, franchise=assembly.get("franchise"))
     return extended
 
 
