@@ -2,6 +2,8 @@
 
 For production, review, assembly, or recovery, use the [pipeline guide](docs/pipeline.md) and run `video_pipeline.py` from the repository root with `.venv\Scripts\python`.
 
+When the user authorizes both production and YouTube upload, follow [Prepare and publish a video](docs/pipeline.md#prepare-and-publish-a-video). Finish the drafts and thumbnail before starting the worker. Track the production run until it reports `complete` with the local video path and YouTube URL.
+
 For a new video, produce eight distinct sleep-story episodes per video by default. Use a different story count when the user requests it. The eight-hour runtime target includes the music tail and is separate from the story count.
 
 1. **Produce.** Run `create_episode.py` with the category and the user's brief. Start with `--background`. Pass the version and target minutes when specified. Use `create_transcript.py` or `create_voice.py` for a standalone transcript or narration task.

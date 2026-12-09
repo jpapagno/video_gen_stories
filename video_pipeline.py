@@ -18,6 +18,7 @@ from video_packaging.thumbnail import thumbnail_headline
 from voice.speaker import DEFAULT_STORY_PROFILE, load_profile, load_profile_file, sha256
 
 DEFAULT_COLLECTION_STORY_COUNT = 8
+DEFAULT_PRODUCTION_HOURS = 8
 
 EPISODE_FILES = ("story.txt", "narration.txt", "narration.wav")
 COLLECTION_BACKGROUND = ROOT / "assets/scenes/hogwarts/campfire-loop.mp4"
@@ -47,7 +48,7 @@ def snapshot(config_path, target):
     write_json(target / "category.json", config)
 
 
-def prepare_run(folder, config_path, category, version, brief, minutes, *, reasoning=None):
+def prepare_run(folder, config_path, category, version, brief, minutes, *, reasoning=None, transcript_only=False):
     folder.mkdir(parents=True, exist_ok=False)
     try:
         target = folder / "category"
@@ -57,6 +58,7 @@ def prepare_run(folder, config_path, category, version, brief, minutes, *, reaso
             "kind": "episode", "category": category, "version": version,
             "episode_only": True,
             "brief": brief, "minutes": minutes,
+            **({"transcript_only": True} if transcript_only else {}),
             **({"reasoning": reasoning} if reasoning else {}),
             "category_files": file_hashes(target, sorted(p.name for p in target.iterdir())),
         })
@@ -111,10 +113,10 @@ def is_story_episode(run):
     return run["kind"] == "episode" and run.get("episode_only", False)
 
 
-def generate(folder):
+def generate(folder, *, narrate_draft=False):
     with lock(folder):
         state = read_json(folder / "status.json")["state"]
-        if state in {"review", "complete"}:
+        if state in {"review", "complete"} or (state == "draft" and not narrate_draft):
             return
         run = read_json(folder / "run.json")
         write_json(folder / "status.json", {"state": "generating"})
@@ -122,6 +124,9 @@ def generate(folder):
             verify_category_snapshot(folder, run)
             category = read_json(folder / "category/category.json")
             create_transcript(folder, run, category, folder / "category" / category["story_prompt"])
+            if run.get("transcript_only") and not narrate_draft:
+                write_json(folder / "status.json", {"state": "draft"})
+                return
             narration(folder)
             for name in EPISODE_FILES:
                 if (folder / name).stat().st_size == 0:
@@ -142,7 +147,13 @@ def verify_category_snapshot(folder, run):
         raise ValueError("Category snapshot changed. Start a new run.")
 
 
-def prepare_collection(folder, run_ids):
+def check_reviewed_episode(folder, status):
+    assets = ("story.txt", "narration.wav")
+    if file_hashes(folder, assets) != {name: status["files"][name] for name in assets}:
+        raise ValueError(f"Reviewed collection assets changed: {folder.name}")
+
+
+def prepare_collection(folder, run_ids, *, allow_drafts=False):
     if len(set(run_ids)) != len(run_ids):
         raise ValueError("Each source episode may appear once in a collection")
     stories = []
@@ -153,18 +164,21 @@ def prepare_collection(folder, run_ids):
         run_folder = RUNS / run_id
         run = read_json(run_folder / "run.json")
         status = read_json(run_folder / "status.json")
-        if run["kind"] != "episode" or status["state"] not in {"review", "complete"}:
+        draft = allow_drafts and status["state"] == "draft"
+        if run["kind"] != "episode" or (not draft and status["state"] not in {"review", "complete"}):
             raise ValueError(f"Expected a reviewed episode: {run_id}")
-        assets = ("story.txt", "narration.wav")
-        if file_hashes(run_folder, assets) != {name: status["files"][name] for name in assets}:
-            raise ValueError(f"Reviewed collection assets changed: {run_id}")
+        if not draft:
+            check_reviewed_episode(run_folder, status)
         reasoning_levels.add(run.get("reasoning"))
         verify_category_snapshot(run_folder, run)
         theme = read_json(run_folder / "category/category.json").get("franchise")
         if stories and theme != franchise:
             raise ValueError("Themed collections require matching franchise settings in every episode")
         franchise = theme
-        stories.append({"run_id": run_id, "title": read(run_folder / "story.txt").splitlines()[0],
+        title, _, body = read(run_folder / "story.txt").partition("\n")
+        if not title.strip() or (draft and not body.strip()):
+            raise ValueError(f"Expected a title and story text: {run_id}")
+        stories.append({"run_id": run_id, "title": title,
                         "audio": str(run_folder / "narration.wav"),
                         "category": run["category"], "brief": run["brief"]})
     first_category = RUNS / run_ids[0] / "category"
@@ -172,10 +186,8 @@ def prepare_collection(folder, run_ids):
         background = ROOT / franchise["background_video"]
     if not background.is_file():
         raise FileNotFoundError(f"Missing background animation: {background}")
-    folder.mkdir(parents=True, exist_ok=False)
-    write_json(folder / "run.json", {"kind": "collection", "episode_runs": run_ids})
     reasoning = next(iter(reasoning_levels)) if len(reasoning_levels) == 1 else None
-    write_json(folder / "assembly.json", {
+    preset = {
         **({"reasoning": reasoning} if reasoning else {}),
         "core_intro": str(ROOT / "assets/core-intro.mp4"),
         "background_video": str(background),
@@ -183,14 +195,34 @@ def prepare_collection(folder, run_ids):
         "music": str(MUSIC_TRACK),
         "welcome": str(folder / "welcome.wav"), "stories": stories,
         "welcome_profile": str(first_category / "voice.json"),
-    })
-    write_json(folder / "status.json", {"state": "queued"})
+    }
+    folder.mkdir(parents=True, exist_ok=False)
+    try:
+        write_json(folder / "run.json", {"kind": "collection", "episode_runs": run_ids})
+        write_json(folder / "assembly.json", preset)
+        write_json(folder / "status.json", {"state": "queued"})
+    except Exception:
+        shutil.rmtree(folder)
+        raise
+
+
+def prepare_collection_assets(folder, preset):
+    from collection_packaging import plan_thumbnail, welcome_script
+
+    welcome_text = folder / "welcome.txt"
+    if preset.get("welcome_profile") and not welcome_text.exists() and not Path(preset["welcome"]).exists():
+        write(welcome_text, welcome_script(preset["stories"], franchise=preset.get("franchise")))
+    plan_thumbnail(folder, preset["stories"], reasoning=preset.get("reasoning"),
+                   franchise=preset.get("franchise"))
 
 
 def resume(folder):
     run = read_json(folder / "run.json")
     if is_story_episode(run):
         generate(folder)
+        return
+    if run["kind"] == "production":
+        resume_production(folder, run)
         return
     if run["kind"] not in {"collection", "sleep_extension"}:
         raise ValueError(f"Cannot resume run type: {run['kind']}")
@@ -216,13 +248,10 @@ def resume(folder):
         write_json(folder / "status.json", {"state": "assembling"})
         try:
             preset = read_json(folder / "assembly.json")
-            from collection_packaging import plan_thumbnail, welcome_script, write_collection_copy
+            from collection_packaging import write_collection_copy
 
             welcome_text = folder / "welcome.txt"
-            if preset.get("welcome_profile") and not welcome_text.exists() and not Path(preset["welcome"]).exists():
-                write(welcome_text, welcome_script(preset["stories"], franchise=preset.get("franchise")))
-            plan_thumbnail(folder, preset["stories"], reasoning=preset.get("reasoning"),
-                           franchise=preset.get("franchise"))
+            prepare_collection_assets(folder, preset)
             if not (folder / "thumbnail.jpg").exists():
                 status = {"state": "awaiting_thumbnail", "thumbnail_prompt": "thumbnail-prompt.txt"}
                 if not preset.get("background_video") and preset["stories"][0].get("art"):
@@ -255,6 +284,123 @@ def set_collection_thumbnail(folder, source, *, headline=None):
             raise FileExistsError(f"Collection thumbnail is already attached: {target}")
         save_thumbnail(source, target, headline=headline)
     print(target)
+
+
+def prepare_production(folder, episode_ids, hours):
+    episodes = file_hashes(RUNS, [f"{episode}/story.txt" for episode in episode_ids])
+    folder.mkdir(parents=True, exist_ok=False)
+    write_json(folder / "run.json", {
+        "kind": "production",
+        "collection": f"{folder.name}-collection-{uuid4().hex[:8]}",
+        "episode_runs": episode_ids,
+        "transcripts": episodes,
+        "hours": hours,
+    })
+    resume(folder)
+    print(f"Run {folder.name}\nFolder {folder}")
+    print(read(folder / "status.json"))
+
+
+def verify_transcripts(run):
+    expected = run["transcripts"]
+    if file_hashes(RUNS, expected) != expected:
+        raise ValueError("A prepared transcript changed. Prepare a new video with the updated text.")
+
+
+def start_production(folder, image, *, headline, visibility, background):
+    from collection_packaging import prepare_collection_copy
+
+    with lock(folder):
+        run = read_json(folder / "run.json")
+        if run["kind"] != "production" or (folder / "publication.json").exists():
+            raise ValueError("Expected a prepared video that has not been started")
+        if read_json(folder / "status.json")["state"] != "awaiting_thumbnail":
+            raise ValueError("Resume video preparation before starting production")
+        if not (ROOT / ".youtube/token.json").is_file():
+            raise ValueError("Authorize YouTube on this PC before starting production")
+        verify_transcripts(run)
+        collection = RUNS / run["collection"]
+        with lock(collection):
+            preset = read_json(collection / "assembly.json")
+            for key in ("core_intro", "background_video", "music"):
+                if not Path(preset[key]).is_file():
+                    raise FileNotFoundError(f"Missing collection media: {preset[key]}")
+            save_thumbnail(image, collection / "thumbnail.jpg", headline=headline)
+            # An interrupted kickoff can be retried with a different thumbnail.
+            (collection / "packaging.json").unlink(missing_ok=True)
+            prepare_collection_copy(collection, preset["stories"], reasoning=preset.get("reasoning"),
+                                    franchise=preset.get("franchise"))
+        write_json(folder / "publication.json", {"visibility": visibility})
+        write_json(folder / "status.json", {"state": "queued"})
+    start(folder, background)
+
+
+def resume_production(folder, run):
+    with lock(folder):
+        status_path = folder / "status.json"
+        if status_path.exists() and read_json(status_path)["state"] == "complete":
+            return
+        collection = RUNS / run["collection"]
+        publication = folder / "publication.json"
+        phase = "preparing"
+        try:
+            if not publication.exists():
+                verify_transcripts(run)
+                if not collection.exists():
+                    prepare_collection(collection, run["episode_runs"], allow_drafts=True)
+                with lock(collection):
+                    prepare_collection_assets(collection, read_json(collection / "assembly.json"))
+                write_json(status_path, {"state": "awaiting_thumbnail",
+                                        "thumbnail_prompt": str(collection / "thumbnail-prompt.txt"),
+                                        "welcome": str(collection / "welcome.txt")})
+                return
+
+            status = read_json(collection / "status.json")
+            if status["state"] != "complete":
+                phase = "narrating"
+                write_json(status_path, {"state": phase})
+                verify_transcripts(run)
+                for episode in run["episode_runs"]:
+                    episode_folder = RUNS / episode
+                    generate(episode_folder, narrate_draft=True)
+                    check_reviewed_episode(episode_folder, read_json(episode_folder / "status.json"))
+
+                phase = "assembling"
+                write_json(status_path, {"state": phase, "collection": collection.name})
+                resume(collection)
+                status = read_json(collection / "status.json")
+            if status["state"] != "complete":
+                raise ValueError("The prepared collection did not finish assembly")
+
+            export = collection
+            hours = run["hours"]
+            if status["duration_seconds"] < hours * 3600:
+                from extend_sleep_music import prepare_extension
+
+                export = RUNS / f"{collection.name}-{hours}h"
+                phase = "extending"
+                write_json(status_path, {"state": phase, "export": export.name})
+                if not export.exists():
+                    prepare_extension(export, collection, hours * 3600)
+                resume(export)
+
+            phase = "uploading"
+            log = folder / "upload.log"
+            write_json(status_path, {"state": phase, "export": export.name, "log": str(log)})
+            options = read_json(publication)
+            run_command([sys.executable, ROOT / "upload_youtube.py", export.name,
+                         "--visibility", options["visibility"], "--non-interactive"], log)
+            receipt = read_json(export / "youtube-upload.json")
+            write_json(status_path, {"state": "complete", "export": export.name,
+                                    "video": str(export / "final.mp4"),
+                                    "youtube_url": f"https://youtu.be/{receipt['video_id']}",
+                                    "upload_receipt": str(export / "youtube-upload.json")})
+        except Exception as error:
+            status = {"state": "failed", "phase": phase, "error": str(error)}
+            if phase == "uploading":
+                status["log"] = str(folder / "upload.log")
+            write_json(status_path, status)
+            raise
 
 
 def start(folder, background):
@@ -293,15 +439,26 @@ def main(argv=None, *, prog=None, subcommand_help=False):
     episode.add_argument("--brief", required=True)
     episode.add_argument("--minutes", type=int)
     episode.add_argument("--reasoning", choices=("low", "medium", "high"))
+    episode.add_argument("--transcript-only", action="store_true", help="Prepare the story without rendering narration")
     episode.add_argument("--background", action="store_true")
     for name in ("resume", "status", "preview"):
         commands.add_parser(name).add_argument("run_id", type=identifier)
     collection = commands.add_parser("collect", help="Assemble ordered episodes into a single video")
-    collection.add_argument("name", type=identifier)
-    collection.add_argument("episodes", nargs="+", type=identifier, help="Reviewed episode IDs in playback order")
-    collection.add_argument("--story-count", type=int, default=DEFAULT_COLLECTION_STORY_COUNT,
-                            help="Expected number of episodes (default: %(default)s)")
+    production = commands.add_parser("prepare-video", help="Prepare a video from ordered story drafts")
+    for command in (collection, production):
+        command.add_argument("name", type=identifier)
+        command.add_argument("episodes", nargs="+", type=identifier, help="Episode IDs in playback order")
+        command.add_argument("--story-count", type=int, default=DEFAULT_COLLECTION_STORY_COUNT,
+                             help="Expected number of episodes (default: %(default)s)")
     collection.add_argument("--background", action="store_true")
+    production.add_argument("--hours", type=int, default=DEFAULT_PRODUCTION_HOURS,
+                            help="Minimum runtime including the music ending (default: %(default)s)")
+    launch = commands.add_parser("start-video", help="Narrate, render and upload a prepared video")
+    launch.add_argument("run_id", type=identifier)
+    launch.add_argument("image", type=Path, help="Finished collection thumbnail")
+    launch.add_argument("--headline", help="Exact hook if the thumbnail changed the planned copy")
+    launch.add_argument("--visibility", required=True, choices=("private", "unlisted", "public"))
+    launch.add_argument("--background", action="store_true")
     thumbnail = commands.add_parser("set-collection-thumbnail")
     thumbnail.add_argument("run_id", type=identifier)
     thumbnail.add_argument("image", type=Path)
@@ -320,17 +477,23 @@ def main(argv=None, *, prog=None, subcommand_help=False):
             if type(minutes) is not int or minutes < 1 or not args.brief.strip():
                 parser.error("A nonempty brief and positive minutes are required")
             folder = RUNS / f"{args.category}-{uuid4().hex[:12]}"
-            prepare_run(folder, config, args.category, version, args.brief, minutes, reasoning=args.reasoning)
+            prepare_run(folder, config, args.category, version, args.brief, minutes,
+                        reasoning=args.reasoning, transcript_only=args.transcript_only)
             start(folder, args.background)
-        elif args.action == "collect":
+        elif args.action in {"collect", "prepare-video"}:
             if args.story_count < 1:
                 parser.error("--story-count must be positive")
             if len(args.episodes) != args.story_count:
                 parser.error(f"Expected {args.story_count} episode IDs, got {len(args.episodes)}. "
                              "Use --story-count to request a different collection length.")
             folder = RUNS / args.name
-            prepare_collection(folder, args.episodes)
-            start(folder, args.background)
+            if args.action == "prepare-video":
+                if args.hours < 1:
+                    parser.error("--hours must be positive")
+                prepare_production(folder, args.episodes, args.hours)
+            else:
+                prepare_collection(folder, args.episodes)
+                start(folder, args.background)
         else:
             folder = RUNS / args.run_id
             if args.action == "status":
@@ -341,6 +504,9 @@ def main(argv=None, *, prog=None, subcommand_help=False):
                 print(read(folder / "status.json"))
             elif args.action == "preview":
                 print(preview_collection(folder))
+            elif args.action == "start-video":
+                start_production(folder, args.image, headline=args.headline, visibility=args.visibility,
+                                 background=args.background)
             else:
                 set_collection_thumbnail(folder, args.image, headline=args.headline)
     except (OSError, KeyError, TypeError, ValueError, RuntimeError, subprocess.CalledProcessError) as error:

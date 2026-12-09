@@ -107,6 +107,17 @@ def render_extension(folder, run):
     return extended
 
 
+def prepare_extension(folder, source, target_seconds):
+    folder.mkdir(exist_ok=False)
+    try:
+        write_json(folder / "run.json", {"kind": "sleep_extension", "source_run": source.name,
+                                          "target_seconds": target_seconds})
+        write_json(folder / "status.json", {"state": "queued"})
+    except Exception:
+        shutil.rmtree(folder)
+        raise
+
+
 def main():
     from video_pipeline import start
 
@@ -126,10 +137,7 @@ def main():
         if read_json(source / "final.json")["duration_seconds"] >= target_seconds:
             raise ValueError(f"The collection is already at least {args.hours} hours long")
         folder = RUNS / f"{args.collection}-{args.hours}h"
-        folder.mkdir(exist_ok=False)
-        write_json(folder / "run.json", {"kind": "sleep_extension", "source_run": args.collection,
-                                          "target_seconds": target_seconds})
-        write_json(folder / "status.json", {"state": "queued"})
+        prepare_extension(folder, source, target_seconds)
         start(folder, args.background)
     except (OSError, ValueError, KeyError) as error:
         parser.exit(1, f"{error}\n")

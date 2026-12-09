@@ -10,6 +10,8 @@ Follow the [installation guide](docs/installation.md). Run the commands below in
 
 ## Run the pipeline
 
+To prepare the stories and thumbnail first, then run narration, assembly, and YouTube upload in one background job, follow [Prepare and publish a video](docs/pipeline.md#prepare-and-publish-a-video).
+
 1. **Create each episode.** Choose `fae` or `wizard`, start the background worker, and note the run ID. Review the transcript and narration at `review`.
 
 ```powershell

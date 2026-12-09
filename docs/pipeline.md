@@ -4,6 +4,24 @@ Run the scripts from the repository root using the CPU environment described in 
 
 Create new reusable voice clones with [the fine-tuning workflow](../voice/README.md#clone-a-voice-by-fine-tuning). It produces a voice profile that you can select for standalone narration or in a category config.
 
+## Prepare and publish a video
+
+Use this workflow when the user authorizes an upload and specifies its YouTube visibility. Verify the saved OAuth token with the [upload check](#upload-to-youtube) before launching the worker.
+
+1. Create each story with `create_episode.py --transcript-only --background`. Wait for `draft`, then review each run's `story.txt`.
+2. Run `prepare-video` with the episode IDs in playback order. At `awaiting_thumbnail`, use the reported `thumbnail_prompt` to generate the thumbnail. Check its crop and exact hook, and review the welcome at the reported path.
+3. Run `start-video` with the finished image and the authorized visibility. This prepares the YouTube copy before starting the worker. Pass `--headline` if the hook on the image differs from the planned copy.
+4. Track the named production run with `status`. The worker renders any outstanding narration, assembles the video, adds sleep music to reach the target runtime as needed, and uploads the finished package with its thumbnail. At `complete`, the status gives the local MP4 path, YouTube URL, and upload receipt. YouTube may still be processing the upload.
+
+```powershell
+.venv\Scripts\python create_episode.py wizard --brief "A forbidden observatory opens after the rain" --transcript-only --background
+.venv\Scripts\python video_pipeline.py prepare-video COLLECTION_NAME ID_1 ID_2 ID_3 ID_4 ID_5 ID_6 ID_7 ID_8
+.venv\Scripts\python video_pipeline.py start-video COLLECTION_NAME path/to/thumbnail.jpg --visibility private --background
+.venv\Scripts\python video_pipeline.py status COLLECTION_NAME
+```
+
+Use `prepare-video --story-count N` for a different number of stories or `--hours N` for a different target runtime. If the worker fails, check the reported phase and logs, then run `video_pipeline.py resume COLLECTION_NAME`. Resume reuses finished assets and the uploader's saved receipt. If OAuth needs to be renewed, authorize it interactively before resuming.
+
 ## Choose a category and voice
 
 The [fae category](../categories/fae/v1/category.json) writes original ACOTAR-inspired bedtime stories. The [wizard category](../categories/wizard/v2/category.json) writes original Hogwarts bedtime stories. Both prompts keep one viewpoint and a clear task, with scene changes and details that a listener can follow aloud. Each run snapshots its category so you can reproduce its settings.

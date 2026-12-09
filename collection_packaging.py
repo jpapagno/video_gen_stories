@@ -51,8 +51,26 @@ def plan_thumbnail(folder, stories, *, reasoning=None, franchise=None):
                                     first_brief=stories[0].get("brief") or "Use the title and genre for setting."))
 
 
-def write_collection_copy(folder, stories, manifest, *, reasoning=None, franchise=None):
+def prepare_collection_copy(folder, stories, *, reasoning=None, franchise=None):
     package_path = folder / "packaging.json"
+    if package_path.exists():
+        return read_json(package_path)
+    categories = {story.get("category", "wizard") for story in stories}
+    genre, _, _, _ = thumbnail_direction(categories, len(stories), franchise=franchise)
+    audience = "Harry Potter and Hogwarts" if categories == {"wizard"} else "adult sleep-story listeners"
+    if franchise:
+        audience = franchise["audience"]
+    prompt = render_prompt("collection-copy", audience=audience, stories=context_for(stories),
+                           headline=read(folder / "thumbnail_text.txt"), genre=genre, count=len(stories))
+    package = packaging_fields(folder, "collection-copy", prompt, ("opening", "synopsis"),
+                               image=folder / "thumbnail.jpg", model=MODEL if reasoning else None, reasoning=reasoning)
+    if franchise:
+        package["tags"] = franchise.get("tags", [])
+    write_json(package_path, package)
+    return package
+
+
+def write_collection_copy(folder, stories, manifest, *, reasoning=None, franchise=None):
     hogwarts = all(story.get("category", "wizard") == "wizard" for story in stories)
     count = len(stories)
     genre, _, _, _ = thumbnail_direction({story.get("category", "wizard") for story in stories}, count,
@@ -70,20 +88,9 @@ def write_collection_copy(folder, stories, manifest, *, reasoning=None, franchis
         elif minutes:
             music = f"{minutes} {'minute' if minutes == 1 else 'minutes'}+ {music}"
         title += f" | {music}"
-    if not package_path.exists():
-        audience = "Harry Potter and Hogwarts" if hogwarts else "adult sleep-story listeners"
-        if franchise:
-            audience = franchise["audience"]
-        prompt = render_prompt("collection-copy", audience=audience, stories=context_for(stories),
-                               headline=read(folder / "thumbnail_text.txt"), genre=genre, count=len(stories))
-        package = packaging_fields(folder, "collection-copy", prompt, ("opening", "synopsis"),
-                                   image=folder / "thumbnail.jpg", model=MODEL if reasoning else None, reasoning=reasoning)
-        if franchise:
-            package["tags"] = franchise.get("tags", [])
-    else:
-        package = read_json(package_path)
+    package = prepare_collection_copy(folder, stories, reasoning=reasoning, franchise=franchise)
     package["title"] = title
-    write_json(package_path, package)
+    write_json(folder / "packaging.json", package)
     write(folder / "title.txt", title)
     description = folder / "final-description.txt"
     experience = "gentle narration, soft background music and story illustrations."

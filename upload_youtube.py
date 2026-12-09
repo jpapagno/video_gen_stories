@@ -23,7 +23,7 @@ CHANNEL = "UCgbm5KEcRjVFZgzuEDbcYkQ"
 THUMBNAIL_MAX_BYTES = 50_000_000
 
 
-def connect(client, token, scopes=SCOPES):
+def connect(client, token, scopes=SCOPES, *, interactive=True):
     try:
         from google.auth.transport.requests import AuthorizedSession
         from google.oauth2.credentials import Credentials
@@ -37,6 +37,8 @@ def connect(client, token, scopes=SCOPES):
         except ValueError as exc:
             raise ValueError(f"Invalid OAuth token at {token}. Authorize again using a new --token path.") from exc
     else:
+        if not interactive:
+            raise ValueError("No saved YouTube OAuth token. Run an interactive --check first.")
         if not client.is_file():
             raise ValueError(f"Missing Desktop OAuth client JSON at {client}. "
                              "Download it from the Google Cloud project with YouTube Data API v3 enabled.")
@@ -125,7 +127,7 @@ def run(args):
         video, thumbnail, title, _ = upload_files(folder, args.thumbnail)
         print(f"Package OK: {title}\nVideo: {video}\nThumbnail: {thumbnail}", flush=True)
         if args.check:
-            with connect(args.client, args.token) as session:
+            with connect(args.client, args.token, interactive=not args.non_interactive) as session:
                 check_channel(session, args.channel_id)
             print(f"OAuth channel verified: {args.channel_id}")
         return
@@ -136,7 +138,7 @@ def run(args):
         if not state.get("video_id"):
             print("Upload incomplete. Rerun the upload command to resume.")
             return
-        with connect(args.client, args.token) as session:
+        with connect(args.client, args.token, interactive=not args.non_interactive) as session:
             report(session, state["video_id"], state["channel_id"])
         return
 
@@ -184,7 +186,7 @@ def set_visibility(args, receipt):
     if state["channel_id"] != args.channel_id:
         raise ValueError("The saved upload belongs to a different channel")
 
-    with connect(args.client, args.token, [MANAGE_SCOPE]) as session:
+    with connect(args.client, args.token, [MANAGE_SCOPE], interactive=not args.non_interactive) as session:
         check_channel(session, args.channel_id)
         status = report(session, video_id, args.channel_id)
         if status["privacyStatus"] != args.set_visibility:
@@ -246,7 +248,7 @@ def upload(args, folder, receipt):
     state.update(source=source, channel_id=args.channel_id, visibility=visibility,
                  made_for_kids=made_for_kids)
 
-    with connect(args.client, args.token) as session:
+    with connect(args.client, args.token, interactive=not args.non_interactive) as session:
         check_channel(session, args.channel_id)
         if not state.get("video_id"):
             transfer(session, video, stat.st_size, state, receipt, metadata)
@@ -267,6 +269,7 @@ def main():
     parser.add_argument("collection", type=identifier)
     parser.add_argument("--client", type=Path, default=ROOT / ".youtube" / "client.json")
     parser.add_argument("--token", type=Path)
+    parser.add_argument("--non-interactive", action="store_true", help="Require a saved OAuth token")
     parser.add_argument("--channel-id", default=CHANNEL, help="Expected channel (defaults to SleepyStoryKeeper)")
     parser.add_argument("--visibility", choices=VISIBILITIES, help="Default for a new upload: public")
     parser.add_argument("--made-for-kids", action=argparse.BooleanOptionalAction,
