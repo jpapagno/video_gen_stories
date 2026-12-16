@@ -23,6 +23,27 @@ from video_assembly.media import video_info
 
 
 class YouTubePreflightTest(unittest.TestCase):
+    def test_publication_finishes_while_youtube_is_processing(self):
+        with TemporaryDirectory() as directory:
+            folder = Path(directory)
+            run_pipeline.write_json(folder / "youtube-upload.json", {
+                "video_id": "video-1", "thumbnail_set": True,
+            })
+            run_pipeline.write_json(folder / "packaging.json", {"tags": ["sleep"]})
+            run_pipeline.write(folder / "title.txt", "Night stories")
+            run_pipeline.write(folder / "final-description.txt", "A bedtime collection.")
+            remote = {"privacyStatus": "public", "uploadStatus": "uploaded", "processingStatus": "processing",
+                      "snippet": {"title": "Night stories", "description": "A bedtime collection.",
+                                  "tags": ["sleep"]}}
+            report = {}
+            with (patch.object(upload_youtube, "upload", return_value=remote) as upload,
+                  patch.object(run_pipeline.time, "sleep") as sleep):
+                run_pipeline.publish(folder, report)
+            upload.assert_called_once()
+            sleep.assert_not_called()
+            self.assertEqual(report["publication"]["processing"], "processing")
+            self.assertEqual(report["publication"]["url"], "https://youtu.be/video-1")
+
     def test_rejected_refresh_opens_browser_and_replaces_token_after_channel_check(self):
         from google.auth.exceptions import RefreshError
 
@@ -60,7 +81,7 @@ class YouTubePreflightTest(unittest.TestCase):
 
             with (
                 patch.object(run_pipeline, "ROOT", root),
-                patch.dict(run_pipeline.os.environ, {"VIDEO_YOUTUBE_TOKEN": str(token)}),
+                patch.object(run_pipeline, "os", SimpleNamespace(getenv=Mock(return_value=str(token)))),
                 patch("google.oauth2.credentials.Credentials.from_authorized_user_file", return_value=old),
                 patch("google_auth_oauthlib.flow.InstalledAppFlow.from_client_secrets_file", return_value=flow),
                 patch("google.auth.transport.requests.AuthorizedSession", side_effect=authorized_session) as authorize,

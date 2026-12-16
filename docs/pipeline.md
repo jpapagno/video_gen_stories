@@ -10,7 +10,7 @@ After [production setup](../README.md#one-time-setup), run this command in Power
 .venv\Scripts\python.exe run_pipeline.py
 ```
 
-It writes original Hogwarts After Dark stories with local Muse, narrates them with Qwen, generates a thumbnail with local Krea, renders and validates a roughly four-hour video, and publishes it publicly to Sleepy Story Keeper. The run completes after it verifies YouTube processing and the upload metadata.
+It writes original Hogwarts After Dark stories with local Muse, narrates them with Qwen, generates a thumbnail with local Krea, renders and validates a roughly four-hour video, and uploads it publicly to Sleepy Story Keeper. The run completes after YouTube accepts the video and thumbnail and confirms the metadata. The report captures YouTube’s current processing status, and processing continues independently.
 
 The run folder under `outputs/pipeline/production-*/` contains `final.mp4`, `thumbnail.jpg`, `manifest.json`, and `report.json`. The report includes the YouTube URL after a successful upload. Add `--no-publish` to produce the package locally, `--check` to verify dependencies and YouTube access, or `--smoke-test` for a short test without an upload. If a run fails, check its manifest and logs, fix the reported issue, and use `--resume RUN_ID` to continue with the saved settings and upload receipt. See [commands and recovery](../README.md#commands-and-recovery) for examples.
 

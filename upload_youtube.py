@@ -227,7 +227,7 @@ def report(session, video_id, channel_id):
     if status["uploadStatus"] in ("failed", "rejected", "deleted") or processing in ("failed", "terminated"):
         reason = details.get("processingFailureReason") or status.get("failureReason") or status.get("rejectionReason")
         raise ValueError(f"YouTube could not process this upload ({reason or processing})")
-    return status
+    return {**status, "processingStatus": processing, "snippet": video["snippet"]}
 
 
 def set_visibility(args, receipt):
@@ -322,6 +322,7 @@ def upload(args, folder, receipt):
             write_json(receipt, state)
         status = report(session, video_id, args.channel_id)
         record_publication(folder, state, status)
+        return status
 
 
 def main():

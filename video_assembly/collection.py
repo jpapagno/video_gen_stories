@@ -8,6 +8,7 @@ import wave
 
 import imageio_ffmpeg
 
+from pipeline_io import write_json
 from .media import video_info
 
 FPS = 24
@@ -176,14 +177,14 @@ def render(config, folder, *, preview=False, log=None):
         raise ValueError("Collection duration or audio verification failed")
     partial.replace(output)
 
-    output.with_suffix(".json").write_text(json.dumps({
+    write_json(output.with_suffix(".json"), {
         "duration_seconds": info["duration"], "gap_seconds": GAP, "welcome_start_seconds": WELCOME_START,
         "welcome_fade_seconds": WELCOME_FADE, "picture_fade_start_seconds": picture_fade_at,
         "picture_fade_end_seconds": opening_seconds,
         "welcome_end_seconds": welcome_end, "welcome_tail_seconds": chapters[1]["start_seconds"] - welcome_end,
         **({"background_video": Path(background).name} if background else {}),
         "video": info, "music": Path(music).name, "chapters": chapters, "episode_runs": [story["run_id"] for story in stories],
-    }, indent=2, ensure_ascii=False), encoding="utf-8")
+    })
     return output
 
 

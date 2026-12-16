@@ -387,7 +387,7 @@ def publish(folder, report):
                            non_interactive=True)
     for attempt in range(3):
         try:
-            youtube.upload(args, folder, receipt)
+            remote = youtube.upload(args, folder, receipt)
             break
         except ValueError as error:
             transient = str(error).startswith(("Network request failed", "YouTube returned HTTP 500",
@@ -398,34 +398,16 @@ def publish(folder, report):
             time.sleep(15 * (attempt + 1))
     saved = read_json(receipt)
     video_id = saved["video_id"]
-    deadline = time.monotonic() + 7200
-    with oauth() as session:
-        while True:
-            items = youtube.request(session, "GET", f"{youtube.API}/videos", params={
-                "part": "snippet,status,processingDetails", "id": video_id,
-            }).json()["items"]
-            if len(items) != 1 or items[0]["snippet"]["channelId"] != youtube.CHANNEL:
-                raise ValueError("YouTube returned an unexpected video or channel")
-            video = items[0]
-            remote, snippet = video["status"], video["snippet"]
-            processing = video.get("processingDetails", {}).get("processingStatus", "unknown")
-            if remote["uploadStatus"] in {"failed", "rejected", "deleted"} or processing in {"failed", "terminated"}:
-                raise ValueError(f"YouTube processing failed: {remote.get('failureReason', processing)}")
-            if processing == "succeeded" or (
-                processing == "unknown" and remote["uploadStatus"] == "processed"
-            ):
-                break
-            if time.monotonic() >= deadline:
-                raise TimeoutError("YouTube is still processing the saved upload. Resume to verify the same video.")
-            time.sleep(60)
+    snippet = remote["snippet"]
     tags = read_json(folder / "packaging.json")["tags"]
-    if (remote["privacyStatus"] != "public" or not saved["thumbnail_set"] or not snippet.get("thumbnails")
+    if (remote["privacyStatus"] != "public" or not saved["thumbnail_set"]
             or snippet["title"] != read(folder / "title.txt")
             or snippet["description"].strip() != read(folder / "final-description.txt")
             or set(snippet.get("tags", [])) != set(tags)):
         raise ValueError(f"YouTube metadata, thumbnail or public visibility did not verify for {video_id}")
     report["publication"] = {"status": "public", "video_id": video_id, "url": f"https://youtu.be/{video_id}",
-                             "processing": "succeeded", "thumbnail_accepted": True}
+                             "upload_status": remote["uploadStatus"], "processing": remote["processingStatus"],
+                             "thumbnail_accepted": True}
 
 
 def run(folder, report, config):
