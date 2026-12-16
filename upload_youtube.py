@@ -23,11 +23,13 @@ CHANNEL = "UCgbm5KEcRjVFZgzuEDbcYkQ"
 THUMBNAIL_MAX_BYTES = 50_000_000
 
 
-def connect(client, token, scopes=SCOPES, *, interactive=True):
+def connect(client, token, scopes=SCOPES, *, interactive=True, channel_id=None):
     try:
-        from google.auth.transport.requests import AuthorizedSession
+        from google.auth.exceptions import RefreshError
+        from google.auth.transport.requests import AuthorizedSession, Request
         from google.oauth2.credentials import Credentials
         from google_auth_oauthlib.flow import InstalledAppFlow
+        from requests import Session
     except ImportError as exc:
         raise ValueError("Install requirements-youtube.txt in the pipeline environment") from exc
 
@@ -36,20 +38,41 @@ def connect(client, token, scopes=SCOPES, *, interactive=True):
             credentials = Credentials.from_authorized_user_file(str(token), scopes)
         except ValueError as exc:
             raise ValueError(f"Invalid OAuth token at {token}. Authorize again using a new --token path.") from exc
-    else:
-        if not interactive:
-            raise ValueError("No saved YouTube OAuth token. Run an interactive --check first.")
-        if not client.is_file():
-            raise ValueError(f"Missing Desktop OAuth client JSON at {client}. "
-                             "Download it from the Google Cloud project with YouTube Data API v3 enabled.")
-        config = read_json(client)
-        if not isinstance(config, dict) or not config.get("installed"):
-            raise ValueError("The OAuth client JSON must be for a Google Cloud Desktop app.")
-        flow = InstalledAppFlow.from_client_secrets_file(str(client), scopes)
-        credentials = flow.run_local_server(port=0)
+        if not interactive or credentials.valid:
+            return AuthorizedSession(credentials)
+        try:
+            with Session() as transport:
+                credentials.refresh(Request(transport))
+        except RefreshError as exc:
+            details = exc.args[1] if len(exc.args) > 1 else None
+            if not isinstance(details, dict) or details.get("error") != "invalid_grant":
+                raise ValueError("YouTube OAuth could not refresh the token. Retry the same command.") from exc
+            print("Google rejected the saved YouTube authorization. Opening browser sign-in.", flush=True)
+        else:
+            return AuthorizedSession(credentials)
+    elif not interactive:
+        raise ValueError("No saved YouTube OAuth token. Run an interactive --check first.")
+
+    if not client.is_file():
+        raise ValueError(f"Missing Desktop OAuth client JSON at {client}. "
+                         "Download it from the Google Cloud project with YouTube Data API v3 enabled.")
+    config = read_json(client)
+    if not isinstance(config, dict) or not config.get("installed"):
+        raise ValueError("The OAuth client JSON must be for a Google Cloud Desktop app.")
+    flow = InstalledAppFlow.from_client_secrets_file(str(client), scopes)
+    credentials = flow.run_local_server(port=0, open_browser=True, prompt="select_account consent")
+    if not credentials.refresh_token:
+        raise ValueError("Google did not return a YouTube refresh token. Retry the browser sign-in.")
+    session = AuthorizedSession(credentials)
+    try:
+        if channel_id is not None:
+            check_channel(session, channel_id)
         token.parent.mkdir(parents=True, exist_ok=True)
         write_json(token, json.loads(credentials.to_json()))
-    return AuthorizedSession(credentials)
+    except BaseException:
+        session.close()
+        raise
+    return session
 
 
 def request(session, method, url, expected=(200,), **kwargs):
@@ -59,7 +82,7 @@ def request(session, method, url, expected=(200,), **kwargs):
         response = session.request(method, url, timeout=(15, 120), allow_redirects=False, **kwargs)
     except RefreshError as exc:
         raise ValueError("YouTube OAuth could not refresh the token. "
-                         "Rerun with a new --token path to sign in again.") from exc
+                         "Run an interactive YouTube --check or resume the production run to sign in again.") from exc
     except OSError as exc:
         raise ValueError("Network request failed. Rerun the same command to resume.") from exc
     if response.status_code not in expected:
@@ -258,7 +281,7 @@ def check_channel(session, channel_id):
         "part": "id", "mine": "true",
     }).json().get("items", [])
     if {channel["id"] for channel in channels} != {channel_id}:
-        raise ValueError("OAuth authorized a different channel. Use a new --token path and select the intended channel.")
+        raise ValueError("OAuth authorized a different channel. Select the intended YouTube channel at sign-in.")
 
 
 def upload(args, folder, receipt):

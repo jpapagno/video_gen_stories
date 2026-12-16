@@ -42,7 +42,7 @@ To use **Fine-tuned Bookkeeper V1**, follow the [pinned Base download and adapte
 
 ## Collection media and YouTube
 
-Put Kevin MacLeod’s “Deep Relaxation” at `assets/music/deep-relaxation.mp3` for collection assembly and the music-only ending. The repository includes the core intro at `assets/core-intro.mp4`. The [pipeline guide](pipeline.md#combine-episodes-into-a-video) explains where to attach the collection thumbnail. The campfire loop is included in the repository.
+Save [Kevin MacLeod’s “Deep Relaxation” MP3](https://incompetech.com/music/royalty-free/mp3-royaltyfree/Deep%20Relaxation.mp3) at `assets/music/deep-relaxation.mp3` for collection assembly and the music-only ending. The repository includes the core intro at `assets/core-intro.mp4`. The [pipeline guide](pipeline.md#combine-episodes-into-a-video) explains where to attach the collection thumbnail. The campfire loop is included in the repository.
 
 Install `requirements-youtube.txt` into `.venv` if you want to upload through the script. Follow the [Google OAuth setup and channel check](pipeline.md#upload-to-youtube) before the first upload.
 

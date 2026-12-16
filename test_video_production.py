@@ -6,7 +6,7 @@ import sys
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, Mock, patch
 import wave
 
 import imageio_ffmpeg
@@ -15,10 +15,65 @@ from PIL import Image
 import collection_packaging
 import create_transcript
 import extend_sleep_music
+import run_pipeline
 import upload_youtube
 import video_pipeline
 from video_assembly import collection
 from video_assembly.media import video_info
+
+
+class YouTubePreflightTest(unittest.TestCase):
+    def test_rejected_refresh_opens_browser_and_replaces_token_after_channel_check(self):
+        from google.auth.exceptions import RefreshError
+
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            client = root / ".youtube/client.json"
+            token = root / ".youtube/token.json"
+            client.parent.mkdir()
+            client.write_text('{"installed": {"client_id": "test"}}', encoding="utf-8")
+            token.write_text('{"refresh_token": "old"}', encoding="utf-8")
+            old = Mock(valid=False)
+            denied = RefreshError("invalid_grant", {"error": "invalid_grant"})
+            old.refresh.side_effect = denied
+            new = Mock(refresh_token="new")
+            new.to_json.return_value = '{"refresh_token": "new"}'
+            flow = Mock()
+            flow.run_local_server.return_value = new
+            expired_session = MagicMock()
+            expired_session.__enter__.return_value = expired_session
+            expired_session.request.side_effect = denied
+            session = MagicMock()
+            session.__enter__.return_value = session
+            response = Mock(status_code=200)
+            response.json.return_value = {"items": [{"id": upload_youtube.CHANNEL}]}
+
+            def channel_request(*args, **kwargs):
+                if session.request.call_count == 1:
+                    self.assertIn('"old"', token.read_text(encoding="utf-8"))
+                return response
+
+            session.request.side_effect = channel_request
+
+            def authorized_session(credentials):
+                return session if credentials is new else expired_session
+
+            with (
+                patch.object(run_pipeline, "ROOT", root),
+                patch.dict(run_pipeline.os.environ, {"VIDEO_YOUTUBE_TOKEN": str(token)}),
+                patch("google.oauth2.credentials.Credentials.from_authorized_user_file", return_value=old),
+                patch("google_auth_oauthlib.flow.InstalledAppFlow.from_client_secrets_file", return_value=flow),
+                patch("google.auth.transport.requests.AuthorizedSession", side_effect=authorized_session) as authorize,
+                patch.object(upload_youtube, "check_upload_access") as check_upload,
+            ):
+                self.assertEqual(run_pipeline.check_youtube_publication(),
+                                 "Expected channel and resumable upload verified")
+
+            old.refresh.assert_called_once()
+            flow.run_local_server.assert_called_once_with(port=0, open_browser=True, prompt="select_account consent")
+            authorize.assert_called_once_with(new)
+            check_upload.assert_called_once_with(session)
+            self.assertIn('"new"', token.read_text(encoding="utf-8"))
 
 
 class VideoProductionTest(unittest.TestCase):

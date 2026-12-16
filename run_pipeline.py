@@ -108,10 +108,10 @@ def preflight(config):
             "cloud_llm_requests": 0}
 
 
-def oauth():
+def oauth(*, interactive=False):
     return youtube.connect(ROOT / ".youtube/client.json",
                            Path(os.getenv("VIDEO_YOUTUBE_TOKEN", ROOT / ".youtube/token.json")),
-                           interactive=False)
+                           interactive=interactive, channel_id=youtube.CHANNEL)
 
 
 def check_channel():
@@ -121,7 +121,7 @@ def check_channel():
 
 def check_youtube_publication(receipt=None):
     saved = read_json(receipt) if receipt is not None and receipt.is_file() else {}
-    with oauth() as session:
+    with oauth(interactive=True) as session:
         youtube.check_channel(session, youtube.CHANNEL)
         if saved.get("video_id"):
             return "Expected channel verified; will verify the saved video"
