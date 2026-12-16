@@ -1,5 +1,6 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -94,6 +95,55 @@ class HandoffTests(unittest.TestCase):
             self.assertEqual(claims[0]["state"], "completed")
             self.assertEqual(claims[0]["video_seconds"], 14500)
             self.assertEqual(set(claims[0]["narration_seconds"].values()), {1800})
+
+    def test_worker_pause_reuses_completed_story(self):
+        calls = []
+
+        def voice(transcript, audio, **options):
+            calls.append(audio.parent.name)
+            if len(calls) == 2:
+                raise KeyboardInterrupt
+            audio.write_bytes(b"finished")
+            return 1800
+
+        def finish(folder, report, config):
+            report.update(final_video_seconds=14500, publication={"status": "disabled"})
+
+        with handoff.Queue(self.remote) as queue:
+            queue.transaction(self.seed, "Seed queue")
+            with (
+                patch.object(run_pipeline, "RUNS", self.folder),
+                patch.object(run_pipeline, "media_dependencies"),
+                patch.object(run_pipeline, "publication_preflight"),
+                patch.object(run_pipeline, "validate_thumbnail"),
+                patch.object(run_pipeline, "render_welcome"),
+                patch.object(run_pipeline, "create_voice", side_effect=voice),
+                patch.object(run_pipeline, "validate_narration"),
+                patch.object(run_pipeline, "finish_video", side_effect=finish),
+            ):
+                with self.assertRaises(KeyboardInterrupt):
+                    run_pipeline.render_handoff(queue, {"publish": False}, "laptop")
+                manifest, = self.folder.glob("handoff-*/manifest.json")
+                report = read_json(manifest)
+                self.assertEqual(report["state"], "paused")
+                self.assertEqual(report["stages"]["narration"]["state"], "paused")
+                self.assertEqual(len(report["stories"]), 1)
+                run_pipeline.render_handoff(queue, {"publish": False}, "laptop")
+            self.assertEqual(calls[:3], ["story-01", "story-02", "story-02"])
+            self.assertEqual(len(calls), 9)
+
+    def test_continuous_worker_checks_for_next_batch_before_waiting(self):
+        args = SimpleNamespace(handoff="worker", once=False)
+        with (
+            patch.object(run_pipeline, "handoff_setting", return_value="private-repo"),
+            patch.object(handoff, "Queue"),
+            patch.object(run_pipeline, "render_handoff", side_effect=(True, True, False)) as render,
+            patch.object(run_pipeline.time, "sleep", side_effect=KeyboardInterrupt) as sleep,
+        ):
+            with self.assertRaises(KeyboardInterrupt):
+                run_pipeline.run_handoff(args, {"publish": True})
+        self.assertEqual(render.call_count, 3)
+        sleep.assert_called_once_with(run_pipeline.HANDOFF_POLL_SECONDS)
 
 
 if __name__ == "__main__":

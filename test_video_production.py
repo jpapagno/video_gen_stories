@@ -77,6 +77,45 @@ class YouTubePreflightTest(unittest.TestCase):
 
 
 class VideoProductionTest(unittest.TestCase):
+    def test_collection_resumes_mux_from_finished_assembly_components(self):
+        with TemporaryDirectory() as directory:
+            folder = Path(directory)
+            core = folder / "intro.mp4"
+            background = folder / "campfire.mp4"
+            voice = folder / "voice.wav"
+            ffmpeg = imageio_ffmpeg.get_ffmpeg_exe()
+            subprocess.run([ffmpeg, "-v", "error", "-f", "lavfi", "-i", "color=s=320x180:r=24",
+                            "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-t", "4",
+                            "-c:v", "libx264", "-c:a", "aac", str(core)], check=True)
+            subprocess.run([ffmpeg, "-v", "error", "-i", str(core), "-an", "-c:v", "copy", str(background)],
+                           check=True)
+            with wave.open(str(voice), "wb") as audio:
+                audio.setparams((1, 2, 48000, 0, "NONE", "not compressed"))
+                audio.writeframes(b"\0" * 2 * 48000 * 2)
+            config = {
+                "resumable": True, "core_intro": str(core), "welcome": str(voice),
+                "music": str(voice), "background_video": str(background),
+                "stories": [{"title": "First", "run_id": "story-01", "audio": str(voice)},
+                            {"title": "Second", "run_id": "story-02", "audio": str(voice)}],
+            }
+            execute = subprocess.run
+
+            def interrupt_mux(command, **kwargs):
+                if str(command[-1]).endswith("final.partial.mp4"):
+                    raise KeyboardInterrupt
+                return execute(command, **kwargs)
+
+            with patch.object(collection, "SIZE", "320:180"):
+                with patch.object(collection.subprocess, "run", side_effect=interrupt_mux):
+                    with self.assertRaises(KeyboardInterrupt):
+                        collection.render(config, folder)
+                parts = [folder / "assembly-checkpoints" / name for name in ("intro.mp4", "loop.mp4", "mix.m4a")]
+                timestamps = [part.stat().st_mtime_ns for part in parts]
+                output = collection.render(config, folder)
+            self.assertEqual([part.stat().st_mtime_ns for part in parts], timestamps)
+            self.assertAlmostEqual(video_info(output)["duration"], 20, delta=.25)
+            self.assertEqual(video_info(output)["audio_codec"], "aac")
+
     def test_prepared_video_reuses_render_and_upload_after_thumbnail_failure(self):
         with TemporaryDirectory() as directory:
             self.exercise_production(Path(directory))

@@ -95,6 +95,13 @@ def inventory(checkout):
     return stories, covers, claims
 
 
+def batch_available(checkout, worker):
+    if any(claim["worker"] == worker and claim["state"] == "claimed" for _, claim in checkout.claims()):
+        return True
+    return (len(checkout.files("stories")) >= BATCH_SIZE
+            and bool(checkout.files("thumbnails", "*.jpg")))
+
+
 def enqueue(checkout, item_id, *, draft=None, cover=None):
     if draft is not None:
         path = checkout.path("stories", f"{item_id}.json")

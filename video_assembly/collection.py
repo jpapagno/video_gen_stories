@@ -1,6 +1,7 @@
 """Render an ordered collection from one welcome and individual story assets."""
 import argparse
 import json
+import math
 from pathlib import Path
 import subprocess
 import wave
@@ -18,6 +19,8 @@ WELCOME_FADE = 1
 WELCOME_TAIL = 2
 GAP = 5
 STEREO = "aresample=48000,aformat=channel_layouts=stereo"
+VIDEO_ENCODING = ["-c:v", "libx264", "-threads", "6", "-preset", "veryfast", "-crf", "19"]
+AUDIO_ENCODING = ["-c:a", "aac", "-b:a", "192k"]
 
 
 def seconds(path):
@@ -25,7 +28,49 @@ def seconds(path):
         return wav.getnframes() / wav.getframerate()
 
 
-def render(config, folder, *, preview=False):
+def encode_checkpoint(path, command, *, log):
+    if path.is_file():
+        return
+    partial = path.with_suffix(f".partial{path.suffix}")
+    subprocess.run([*command, str(partial)], stdout=log, stderr=log, check=True, timeout=21600)
+    partial.replace(path)
+
+
+def render_resumable(folder, partial, base, command, core, background, core_filter, scale,
+                     picture_fade_at, audio_filters, total, *, log):
+    """Encode the welcome and one campfire cycle, then reuse the encoded loop."""
+    work = folder / "assembly-checkpoints"
+    work.mkdir(exist_ok=True)
+    cycle_frames = round(video_info(background)["duration"] * FPS)
+    cycle_seconds = cycle_frames / FPS
+    if cycle_seconds < PICTURE_FADE:
+        raise ValueError("The background loop is shorter than the intro transition")
+    picture_frames = round(picture_fade_at * FPS)
+    cycle_filter = f"{scale},fps={FPS},trim=end_frame={cycle_frames},settb=1/{FPS},setpts=N"
+    head = work / "intro.mp4"
+    loop = work / "loop.mp4"
+    audio = work / "mix.m4a"
+    head_graph = ";".join((core_filter, f"[1:v]{cycle_filter}[background]",
+                           f"[core][background]xfade=duration={PICTURE_FADE}:offset={picture_fade_at},"
+                           "format=yuv420p[video]"))
+    encode_checkpoint(head, [*base, "-i", core, "-i", background, "-filter_complex", head_graph,
+                             "-map", "[video]", "-an", *VIDEO_ENCODING, "-frames:v",
+                             str(picture_frames + cycle_frames)], log=log)
+    encode_checkpoint(loop, [*base, "-i", background, "-vf", cycle_filter, "-an", *VIDEO_ENCODING,
+                             "-frames:v", str(cycle_frames)], log=log)
+    encode_checkpoint(audio, [*command, "-filter_complex", ";".join(audio_filters), "-map", "[audio]",
+                              *AUDIO_ENCODING, "-t", str(total)], log=log)
+    repeats = max(0, math.ceil((total - picture_fade_at - cycle_seconds) / cycle_seconds))
+    playlist = work / "video.ffconcat"
+    playlist.write_text("ffconcat version 1.0\nfile intro.mp4\n" + "file loop.mp4\n" * repeats,
+                        encoding="ascii")
+    subprocess.run([*base, "-f", "concat", "-safe", "1", "-i", str(playlist), "-i", str(audio),
+                    "-map", "0:v:0", "-map", "1:a:0", "-c", "copy", "-t", str(total),
+                    "-movflags", "+faststart", str(partial)], stdout=log, stderr=log,
+                   check=True, timeout=21600)
+
+
+def render(config, folder, *, preview=False, log=None):
     core, welcome, music = (config[key] for key in ("core_intro", "welcome", "music"))
     stories = config["stories"][:1] if preview else config["stories"]
     background = config.get("background_video")
@@ -42,9 +87,9 @@ def render(config, folder, *, preview=False):
     if not durations or min(durations) <= 0:
         raise ValueError("A collection needs nonempty story narration")
 
-    command = [imageio_ffmpeg.get_ffmpeg_exe(), "-hide_banner", "-loglevel", "warning",
-               "-y", "-filter_complex_threads", "2", "-i", core, "-i", welcome,
-               "-stream_loop", "-1", "-i", music]
+    base = [imageio_ffmpeg.get_ffmpeg_exe(), "-hide_banner", "-loglevel", "warning",
+            "-y", "-filter_complex_threads", "2"]
+    command = [*base, "-i", core, "-i", welcome, "-stream_loop", "-1", "-i", music]
     if background:
         command += ["-stream_loop", "-1", "-i", background]
     for story in stories:
@@ -61,9 +106,10 @@ def render(config, folder, *, preview=False):
     if opening_seconds > source_seconds:
         stretch = opening_seconds / source_seconds
         core_rate = f"setpts={stretch}*(PTS-STARTPTS),framerate=fps={FPS}:interp_start=0:interp_end=255"
-    filters = [
-        f"[0:v]{scale},{core_rate},tpad=stop_mode=clone:stop_duration={PICTURE_FADE},"
-        f"trim=end_frame={round(opening_seconds * FPS)},settb=1/{FPS},setpts=N[core]",
+    core_filter = (f"[0:v]{scale},{core_rate},tpad=stop_mode=clone:stop_duration={PICTURE_FADE},"
+                   f"trim=end_frame={round(opening_seconds * FPS)},settb=1/{FPS},setpts=N[core]")
+    video_filters = [core_filter]
+    audio_filters = [
         f"[0:a]{STEREO},apad,atrim=duration={core_audio_end},asetpts=PTS-STARTPTS[core_audio]",
         f"[1:a]{STEREO},asetpts=PTS-STARTPTS[welcome]",
         f"[core_audio][welcome]acrossfade=d={WELCOME_FADE}:c2=squ,apad=whole_dur={start}[first_audio]",
@@ -82,12 +128,12 @@ def render(config, folder, *, preview=False):
                 frames -= round(picture_fade_at * FPS)
             image_input = 3 + index * 2
             audio_input = image_input + 1
-            filters.append(
+            video_filters.append(
                 f"[{image_input}:v]{scale},fps={FPS},tpad=stop_mode=clone:stop={frames - 1},"
                 f"trim=end_frame={frames},setpts=PTS-STARTPTS[still{index}]"
             )
             video.append(f"[still{index}]")
-        filters.append(
+        audio_filters.append(
             f"[{audio_input}:a]{STEREO},asetpts=PTS-STARTPTS"
             f"{f',apad=pad_dur={gap}' if gap else ''}[story{index}]"
         )
@@ -97,18 +143,18 @@ def render(config, folder, *, preview=False):
     total = start
     if background:
         frames = round(total * FPS) - round(picture_fade_at * FPS)
-        filters.extend([
+        video_filters.extend([
             f"[3:v]{scale},fps={FPS},trim=end_frame={frames},settb=1/{FPS},setpts=N[background]",
             f"[core][background]xfade=duration={PICTURE_FADE}:offset={picture_fade_at},format=yuv420p[video]",
         ])
     else:
-        filters.append(f"[core][still0]xfade=duration={PICTURE_FADE}:offset={picture_fade_at},"
-                       "format=yuv420p[first_video]")
+        video_filters.append(f"[core][still0]xfade=duration={PICTURE_FADE}:offset={picture_fade_at},"
+                             "format=yuv420p[first_video]")
         video[0] = "[first_video]"
-        filters.append(f"{''.join(video)}concat=n={len(stories)}:v=1:a=0[video]")
+        video_filters.append(f"{''.join(video)}concat=n={len(stories)}:v=1:a=0[video]")
 
     music_seconds = total - WELCOME_START
-    filters.extend([
+    audio_filters.extend([
         f"{''.join(audio)}concat=n={len(audio)}:v=0:a=1[spoken]",
         f"[2:a]{STEREO},atrim=duration={music_seconds},asetpts=PTS-STARTPTS,"
         f"volume=-21dB,afade=d=2,afade=t=out:st={max(0, music_seconds - 2)}:d=2,"
@@ -117,10 +163,14 @@ def render(config, folder, *, preview=False):
         "alimiter=limit=0.99:level=0:latency=1[audio]",
     ])
     render_seconds = min(total, chapters[1]["start_seconds"] + 30) if preview else total
-    command += ["-filter_complex", ";".join(filters), "-map", "[video]", "-map", "[audio]",
-                "-c:v", "libx264", "-threads", "6", "-preset", "veryfast", "-crf", "19",
-                "-c:a", "aac", "-b:a", "192k", "-t", str(render_seconds), "-movflags", "+faststart", str(partial)]
-    subprocess.run(command, check=True)
+    if config.get("resumable") and background and not preview:
+        render_resumable(folder, partial, base, command, core, background, core_filter, scale,
+                         picture_fade_at, audio_filters, render_seconds, log=log)
+    else:
+        command += ["-filter_complex", ";".join([*video_filters, *audio_filters]), "-map", "[video]",
+                    "-map", "[audio]", *VIDEO_ENCODING, *AUDIO_ENCODING, "-t", str(render_seconds),
+                    "-movflags", "+faststart", str(partial)]
+        subprocess.run(command, check=True)
     info = video_info(partial)
     if abs(info["duration"] - render_seconds) > .25 or not info["audio_codec"]:
         raise ValueError("Collection duration or audio verification failed")

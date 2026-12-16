@@ -1,7 +1,7 @@
 """Generate and publish a complete Sleepy Story Keeper video from a terminal."""
 import argparse
 from array import array
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, ExitStack
 from datetime import datetime, timezone
 import math
 import os
@@ -29,7 +29,7 @@ import production_handoff as handoff
 from production_model import inference, model_files
 from production_story import story
 from story_creator.prepare import prepare_text
-from video_assembly.collection import GAP, OPENING_HOLD, PICTURE_FADE, WELCOME_START, WELCOME_TAIL
+from video_assembly.collection import GAP, OPENING_HOLD, PICTURE_FADE, WELCOME_START, WELCOME_TAIL, render
 from video_assembly.media import video_info
 from video_packaging import branding, krea
 from video_pipeline import save_thumbnail, snapshot
@@ -45,6 +45,7 @@ BRAND = branding.CONFIG / "brand.json"
 WELCOME = ("Welcome to Sleepy Story Keeper. Settle in, let your shoulders rest, and take a slow breath. "
            "The lamps are low, and beyond the castle windows the night has grown quiet. Our first story begins.")
 TAGS = ["sleep stories", "bedtime stories for adults", "Hogwarts After Dark", "soft voice", "sleepy story keeper"]
+HANDOFF_POLL_SECONDS = 45
 
 
 def utc_now():
@@ -70,7 +71,10 @@ def stage(folder, report, name):
     status(folder, report, name, "running", error=None, elapsed_seconds=None)
     try:
         yield
-    except (Exception, KeyboardInterrupt) as error:
+    except KeyboardInterrupt:
+        status(folder, report, name, "paused", elapsed_seconds=round(time.monotonic() - started, 2))
+        raise
+    except Exception as error:
         status(folder, report, name, "failed", error=str(error) or type(error).__name__,
                elapsed_seconds=round(time.monotonic() - started, 2))
         raise
@@ -339,12 +343,20 @@ def check_castle_art(source):
 def assemble(folder, report, config):
     output = folder / "final.mp4"
     if not output.is_file() or not (folder / "final.json").is_file():
-        write_json(folder / "assembly.json", {
+        settings = {
             "core_intro": str(CORE), "music": str(MUSIC_TRACK), "background_video": str(ROOT / config["background"]),
             "welcome": str(folder / "welcome.wav"), "stories": report["stories"],
-        })
-        run_command([sys.executable, "-m", "video_assembly.collection", folder / "assembly.json"],
-                    folder / "assembly.log", timeout=21600)
+        }
+        if config.get("fixed_story_count"):
+            settings["resumable"] = True
+        write_json(folder / "assembly.json", settings)
+        log = folder / "assembly.log"
+        if settings.get("resumable"):
+            with log.open("ab") as stream:
+                render(settings, folder, log=stream)
+        else:
+            run_command([sys.executable, "-m", "video_assembly.collection", folder / "assembly.json"],
+                        log, timeout=21600)
     return read_json(folder / "final.json")
 
 
@@ -494,19 +506,22 @@ def finish_video(folder, report, config):
         report["publication"] = {"status": "disabled"}
 
 
-def refill_handoff(queue, config):
+def refill_handoff(queue, config, *, announce_full=True):
     workspace = RUNS / "handoff-desktop"
     workspace.mkdir(exist_ok=True)
     while True:
         stories, covers, claims = queue.transaction(handoff.inventory)
-        print(f"Git queue: {len(stories)}/{handoff.STOCK} stories, {len(covers)} thumbnails", flush=True)
         desired_covers = min(handoff.STOCK // handoff.BATCH_SIZE, len(stories) // handoff.BATCH_SIZE + 1)
         if len(covers) < desired_covers:
             kind = "thumbnail"
         elif len(stories) < handoff.STOCK:
             kind = "story"
         else:
+            if announce_full:
+                print(f"Git queue: {len(stories)}/{handoff.STOCK} stories, {len(covers)} thumbnails", flush=True)
             return
+        print(f"Git queue: {len(stories)}/{handoff.STOCK} stories, {len(covers)} thumbnails", flush=True)
+        announce_full = True
 
         pending = workspace / f"pending-{kind}.json"
         if not pending.exists():
@@ -541,26 +556,45 @@ def refill_handoff(queue, config):
 
 
 def render_handoff(queue, config, worker):
-    config.update(fixed_story_count=True)
+    if not queue.transaction(lambda checkout: handoff.batch_available(checkout, worker)):
+        return False
+    config = {**config, "fixed_story_count": True}
     media_dependencies(config)
     batch = queue.transaction(
         lambda checkout: handoff.claim_batch(checkout, worker, config["publish"], utc_now()),
         f"Claim eight Harry Potter stories for {worker}")
     if batch is None:
-        print("Waiting for eight queued stories and a thumbnail.")
-        return
+        return False
     if batch["publish"] and not config["publish"]:
         raise ValueError("This worker already claimed a publishing batch. Use its original publishing mode.")
     folder = RUNS / batch["id"]
     folder.mkdir(exist_ok=True)
     print(folder, flush=True)
-    config["publish"] = batch["publish"]
+    config_path = folder / "production-config.json"
+    if not config_path.exists():
+        write_json(config_path, {**config, "publish": batch["publish"]})
+    config = read_json(config_path)
     report_path = folder / "report.json"
     if report_path.is_file():
         report = read_json(report_path)
     else:
+        report = run_handoff_batch(queue, batch, folder, config)
+    result = {"video_seconds": report["final_video_seconds"], "publication": report["publication"],
+              "narration_seconds": {item["queue_id"]: item["seconds"] for item in report["stories"]}}
+    queue.transaction(lambda checkout: handoff.complete_batch(checkout, batch, result, utc_now()),
+                      f"Complete Harry Potter batch {batch['id']}")
+    print(report["publication"].get("url", report_path), flush=True)
+    return True
+
+
+def run_handoff_batch(queue, batch, folder, config):
+    manifest_path = folder / "manifest.json"
+    report = (read_json(manifest_path) if manifest_path.is_file()
+              else {"run_id": batch["id"], "stories": [], "stages": {}})
+    report["state"] = "running"
+    write_json(manifest_path, report)
+    try:
         queue.transaction(lambda checkout: handoff.restore_batch(checkout, batch, folder))
-        report = {"run_id": batch["id"], "state": "running", "stories": [], "stages": {}}
         publication_preflight(folder, report, config)
         with stage(folder, report, "thumbnail"):
             validate_thumbnail(folder / "thumbnail.jpg")
@@ -568,29 +602,38 @@ def render_handoff(queue, config, worker):
         with stage(folder, report, "welcome"):
             render_welcome(folder, config, **voice_options)
         with stage(folder, report, "narration"):
+            completed = {item["queue_id"]: item for item in report["stories"]}
             for index, story_id in enumerate(batch["stories"], 1):
-                draft = read_json(folder / f"input-{index:02}.json")
                 location = folder / f"story-{index:02}"
+                audio = location / "narration.wav"
+                if story_id in completed and audio.is_file():
+                    print(f"{location.name}: reusing saved narration", flush=True)
+                    continue
+                draft = read_json(folder / f"input-{index:02}.json")
                 location.mkdir(exist_ok=True)
                 transcript = location / "narration.txt"
                 write(transcript, draft.pop("narration"))
-                audio = location / "narration.wav"
                 duration = create_voice(transcript, audio, profile_file=folder / "category/voice.json",
                                         timeout=7200, **voice_options)
                 validate_narration(audio)
-                report["stories"].append({**draft, "run_id": location.name, "queue_id": story_id,
-                                          "audio": str(audio), "seconds": duration, "category": "wizard"})
+                completed[story_id] = {**draft, "run_id": location.name, "queue_id": story_id,
+                                       "audio": str(audio), "seconds": duration, "category": "wizard"}
+                report["stories"] = [completed[key] for key in batch["stories"] if key in completed]
                 print(f"{location.name}: {draft['title']} ({elapsed_text(duration)})", flush=True)
-                write_json(folder / "manifest.json", report)
+                write_json(manifest_path, report)
         finish_video(folder, report, config)
-        report.update(state="completed", video="final.mp4")
-        write_json(folder / "manifest.json", report)
-        write_json(report_path, report)
-    result = {"video_seconds": report["final_video_seconds"], "publication": report["publication"],
-              "narration_seconds": {item["queue_id"]: item["seconds"] for item in report["stories"]}}
-    queue.transaction(lambda checkout: handoff.complete_batch(checkout, batch, result, utc_now()),
-                      f"Complete Harry Potter batch {batch['id']}")
-    print(report["publication"].get("url", report_path), flush=True)
+    except KeyboardInterrupt:
+        report["state"] = "paused"
+        write_json(manifest_path, report)
+        raise
+    except Exception:
+        report["state"] = "failed"
+        write_json(manifest_path, report)
+        raise
+    report.update(state="completed", video="final.mp4")
+    write_json(folder / "report.json", report)
+    write_json(manifest_path, report)
+    return report
 
 
 def handoff_setting(name):
@@ -608,16 +651,53 @@ def run_handoff(args, config):
     remote = handoff_setting("repo")
     if not remote:
         raise ValueError("Set VIDEO_HANDOFF_REPO to the private Git queue repository URL")
-    with handoff.Queue(remote) as queue:
-        if args.handoff == "refill":
-            refill_handoff(queue, config)
-        elif args.handoff == "worker":
-            render_handoff(queue, config, os.getenv("VIDEO_HANDOFF_WORKER") or socket.gethostname())
-        else:
+    if args.handoff == "status":
+        with handoff.Queue(remote) as queue:
             stories, covers, claims = queue.transaction(handoff.inventory)
             active = [claim["worker"] for claim in claims if claim["state"] == "claimed"]
             print(f"Harry Potter: {len(stories)}/{handoff.STOCK} queued stories, {len(covers)} thumbnails")
             print(f"Active batches: {', '.join(active) or 'none'}")
+        return
+    worker = os.getenv("VIDEO_HANDOFF_WORKER") or socket.gethostname()
+    idle = False
+    while True:
+        try:
+            with handoff.Queue(remote) as queue:
+                while True:
+                    if args.handoff == "refill":
+                        refill_handoff(queue, config, announce_full=not idle)
+                        waiting = "Queue stocked. Watching for new claims."
+                    elif render_handoff(queue, config, worker):
+                        if args.once:
+                            return
+                        idle = False
+                        continue
+                    else:
+                        waiting = "Waiting for eight queued stories and a thumbnail."
+                    if not idle or args.once:
+                        print(waiting, flush=True)
+                    if args.once:
+                        return
+                    idle = True
+                    time.sleep(HANDOFF_POLL_SECONDS)
+        except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
+            if args.once:
+                raise
+            print(f"Handoff will retry in {HANDOFF_POLL_SECONDS}s: {error}", file=sys.stderr, flush=True)
+            idle = False
+            time.sleep(HANDOFF_POLL_SECONDS)
+
+
+@contextmanager
+def production_lock():
+    app_data = Path(os.getenv("LOCALAPPDATA") or Path.home())
+    computer = app_data / "SleepyStoryKeeper"
+    computer.mkdir(parents=True, exist_ok=True)
+    with ExitStack() as stack:
+        for path in (computer / "production.sqlite3", RUNS / "production-queue.sqlite3"):
+            lock = stack.enter_context(closing(sqlite3.connect(path, timeout=1)))
+            lock.execute("BEGIN EXCLUSIVE")
+        yield
 
 
 def main():
@@ -630,6 +710,7 @@ def main():
     parser.add_argument("--model", choices=("muse", "gemma"))
     handoff_roles = ("refill", "worker", "status", "standalone")
     parser.add_argument("--handoff", choices=handoff_roles)
+    parser.add_argument("--once", action="store_true", help="Refill once or process at most one handoff batch")
     args = parser.parse_args()
     standalone_options = any((args.resume, args.check, args.smoke_test, args.duration_minutes is not None))
     if not args.handoff and not standalone_options:
@@ -640,6 +721,8 @@ def main():
         args.handoff = None
     if args.handoff and standalone_options:
         parser.error("Git handoff uses a fixed queue and resumes outstanding worker claims automatically")
+    if args.once and args.handoff not in ("refill", "worker"):
+        parser.error("--once requires a handoff refill or worker role")
     if args.resume and any((args.check, args.smoke_test, args.duration_minutes is not None, args.model, args.no_publish)):
         parser.error("Resume uses the saved run configuration")
     if args.duration_minutes is not None and not 6 <= args.duration_minutes <= 480:
@@ -655,8 +738,7 @@ def main():
         if args.handoff == "status":
             run_handoff(args, config)
             return 0
-        with closing(sqlite3.connect(RUNS / "production-queue.sqlite3", timeout=1)) as lock:
-            lock.execute("BEGIN EXCLUSIVE")
+        with production_lock():
             if args.handoff:
                 run_handoff(args, config)
                 return 0
@@ -702,7 +784,10 @@ def main():
             try:
                 run(folder, report, config)
                 report["state"] = "completed"
-            except (Exception, KeyboardInterrupt):
+            except KeyboardInterrupt:
+                report["state"] = "paused"
+                raise
+            except Exception:
                 report["state"] = "failed"
                 raise
             finally:
@@ -718,7 +803,10 @@ def main():
                 )
                 write_json(folder / "report.json", report)
                 write_json(folder / "manifest.json", report)
-    except (Exception, KeyboardInterrupt) as error:
+    except KeyboardInterrupt:
+        print("Paused. Saved work will be reused when you restart.", flush=True)
+        return 130
+    except Exception as error:
         print(str(error) or type(error).__name__, file=sys.stderr)
         return 1
     return 0

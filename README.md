@@ -14,7 +14,7 @@ After the one-time setup below, run this command from the repository root in Pow
 
 The command drafts and narrates the stories, generates the thumbnail, renders and validates a roughly four-hour video with the channel’s intro, campfire loop and music, then publishes it publicly to Sleepy Story Keeper and verifies YouTube processing. Routine production uses local model inference and requires zero Codex sessions, ChatGPT interactions, or cloud LLM requests.
 
-For a desktop and laptop setup, [use the private Git handoff](docs/pipeline.md#desktop-and-laptop-git-handoff). The desktop keeps 32 Harry Potter drafts queued, and each laptop run claims the oldest eight to narrate, assemble, and publish.
+For a desktop and laptop setup, [use the private Git handoff](docs/pipeline.md#desktop-and-laptop-git-handoff). The desktop keeps 32 Harry Potter drafts queued, and the laptop keeps claiming batches of eight to narrate, assemble, and publish. Press **Ctrl+C** to pause and run the same command to resume.
 
 ```mermaid
 flowchart LR
