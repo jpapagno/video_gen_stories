@@ -1,0 +1,558 @@
+"""Generate and publish a complete Sleepy Story Keeper video from a terminal."""
+import argparse
+from array import array
+from contextlib import closing, contextmanager
+from datetime import datetime, timezone
+import math
+import os
+from pathlib import Path
+import secrets
+import shutil
+import sqlite3
+import subprocess
+import sys
+from threading import Event, Thread
+import time
+from types import SimpleNamespace
+import wave
+
+import imageio_ffmpeg
+from PIL import Image, ImageStat
+
+from collection_packaging import write_collection_copy
+from create_voice import create_voice
+from pipeline_io import ROOT, RUNS, read, read_json, run_command, write, write_json
+from pipeline_music import MUSIC_TRACK
+from production_model import inference, model_files
+from production_story import story
+from story_creator.prepare import prepare_text
+from video_assembly.collection import GAP, OPENING_HOLD, PICTURE_FADE, WELCOME_START, WELCOME_TAIL
+from video_assembly.media import video_info
+from video_packaging import branding, krea
+from video_pipeline import save_thumbnail, snapshot
+from voice.speaker import DEFAULT_STORY_PROFILE, load_profile, sha256
+from voice.status import inspect as inspect_narration
+import upload_youtube as youtube
+
+
+CONFIG = ROOT / "config/production.json"
+PREFIX = "production-"
+CORE = ROOT / "assets/core-intro.mp4"
+BRAND = branding.CONFIG / "brand.json"
+WELCOME = ("Welcome to Sleepy Story Keeper. Settle in, let your shoulders rest, and take a slow breath. "
+           "The lamps are low, and beyond the castle windows the night has grown quiet. Our first story begins.")
+TAGS = ["sleep stories", "bedtime stories for adults", "Hogwarts After Dark", "soft voice", "sleepy story keeper"]
+
+
+def utc_now():
+    return datetime.now(timezone.utc).isoformat()
+
+
+def elapsed_text(seconds):
+    minutes, seconds = divmod(round(seconds), 60)
+    return f"{minutes}m {seconds:02d}s"
+
+
+def status(folder, report, stage, state, **details):
+    report["stages"].setdefault(stage, {}).update(state=state, updated_at=utc_now(), **details)
+    write_json(folder / "manifest.json", report)
+    elapsed = details.get("elapsed_seconds")
+    timing = f" in {elapsed_text(elapsed)}" if elapsed is not None else ""
+    print(f"{folder.name} {stage}: {state}{timing}", flush=True)
+
+
+@contextmanager
+def stage(folder, report, name):
+    started = time.monotonic()
+    status(folder, report, name, "running", error=None, elapsed_seconds=None)
+    try:
+        yield
+    except (Exception, KeyboardInterrupt) as error:
+        status(folder, report, name, "failed", error=str(error) or type(error).__name__,
+               elapsed_seconds=round(time.monotonic() - started, 2))
+        raise
+    else:
+        status(folder, report, name, "completed", elapsed_seconds=round(time.monotonic() - started, 2))
+
+
+def preflight(config):
+    executable, weights = model_files(config)
+    voice_python = Path(os.getenv("VIDEO_VOICE_PYTHON", ROOT / ".venv-qwen/Scripts/python.exe"))
+    category = ROOT / config["category"]
+    category_settings = read_json(category)
+    profile_name = category_settings.get("voice", DEFAULT_STORY_PROFILE)
+    profile_file = category.parent / profile_name
+    profile = read_json(profile_file) if profile_file.is_file() else load_profile(profile_name)
+    voice_model = ROOT / profile["model"]
+    references = []
+    if profile["engine"] == "voice_clone":
+        references.append(ROOT / profile["reference_audio"])
+    for path in (CORE, MUSIC_TRACK, ROOT / config["background"], BRAND, branding.AFTER_DARK_LETTERING,
+                 voice_python, voice_model / "config.json", voice_model / "model.safetensors",
+                 *references,
+                 Path(imageio_ffmpeg.get_ffmpeg_exe())):
+        if not path.is_file():
+            raise FileNotFoundError(f"Required local dependency is missing: {path}")
+    krea.installation()
+    gpu = subprocess.check_output(["nvidia-smi", "--query-gpu=name,memory.free",
+                                   "--format=csv,noheader,nounits"], text=True, timeout=15).strip()
+    required_mib = math.ceil(weights.stat().st_size / 2**20) + 1024
+    if max(int(row.rsplit(",", 1)[1]) for row in gpu.splitlines()) < required_mib:
+        raise RuntimeError(f"Available VRAM is below the {required_mib} MiB preflight requirement: {gpu}")
+    required_disk = max(2, 24 * config["duration_minutes"] / 240) * 2**30
+    if shutil.disk_usage(RUNS).free < required_disk:
+        raise RuntimeError(f"Need {math.ceil(required_disk / 2**30)} GiB free for production artifacts")
+    return {"gpu": gpu, "runtime": executable.name, "weights": weights.name,
+            "generation": "Local Vulkan llama.cpp, Qwen TTS, Krea 2 Turbo through offline ComfyUI",
+            "external_services": ["YouTube Data API and Google OAuth"], "codex_calls": 0,
+            "cloud_llm_requests": 0}
+
+
+def oauth():
+    return youtube.connect(ROOT / ".youtube/client.json",
+                           Path(os.getenv("VIDEO_YOUTUBE_TOKEN", ROOT / ".youtube/token.json")),
+                           interactive=False)
+
+
+def check_channel():
+    with oauth() as session:
+        youtube.check_channel(session, youtube.CHANNEL)
+
+
+def check_youtube_publication(receipt=None):
+    saved = read_json(receipt) if receipt is not None and receipt.is_file() else {}
+    with oauth() as session:
+        youtube.check_channel(session, youtube.CHANNEL)
+        if saved.get("video_id"):
+            return "Expected channel verified; will verify the saved video"
+        if saved.get("session"):
+            return "Expected channel verified; will resume the saved upload session"
+        youtube.check_upload_access(session)
+    return "Expected channel and resumable upload verified"
+
+
+@contextmanager
+def narration_progress(audio, log, started):
+    finished = Event()
+
+    def watch():
+        last_count = None
+        while not finished.wait(30):
+            try:
+                progress = inspect_narration(audio, active=True)
+            except (OSError, ValueError):
+                continue
+            count = progress["completed_chunks"]
+            total = progress["total_chunks"]
+            if total and count != last_count:
+                log(f"Narration {count}/{total} chunks saved, {elapsed_text(time.monotonic() - started)} elapsed")
+                last_count = count
+
+    watcher = Thread(target=watch, daemon=True)
+    watcher.start()
+    try:
+        yield
+    finally:
+        finished.set()
+        watcher.join()
+
+
+def collect_stories(folder, report, config, opening):
+    target = config["duration_minutes"] * 60
+    target_count = max(1, round(config["story_count"] * target / (4 * 3600)))
+    smoke = config["smoke"]
+    stories = report["stories"]
+    progress_path = folder / "stories-and-narration.log"
+
+    def log(message):
+        line = f"{datetime.now().astimezone().isoformat(timespec='seconds')} {message}"
+        with progress_path.open("a", encoding="utf-8") as stream:
+            print(line, file=stream)
+        print(line, flush=True)
+
+    log(f"Stories and narration started. {len(stories)} complete, {1 if smoke else target_count} planned")
+    for item in stories:
+        location = folder / item["run_id"]
+        for name, checksum in item["files"].items():
+            if sha256(location / name) != checksum:
+                raise ValueError(f"Completed story artifact changed: {location / name}")
+        log(f"{location.name} reused: {item['title']} ({elapsed_text(item['seconds'])} of audio)")
+    for index in range(len(stories) + 1, target_count + 7):
+        elapsed = sum(item["seconds"] for item in stories) + opening + max(0, len(stories) - 1) * GAP
+        if stories and (smoke or elapsed >= target * (1 - config["duration_tolerance"])):
+            break
+        location = folder / f"story-{index:02}"
+        location.mkdir(exist_ok=True)
+        draft_path = location / "draft.json"
+        def story_log(message):
+            log(f"{location.name} {message}")
+
+        draft_started = time.monotonic()
+        if not draft_path.exists():
+            story_log("drafting started")
+            remaining = max(60, (target - elapsed) / max(1, target_count - len(stories)))
+            observed_wpm = (60 * sum(item["words"] for item in stories) /
+                            sum(item["seconds"] for item in stories)) if stories else config["words_per_minute"]
+            scenes = 2 if smoke else max(1, min(8, round(remaining * observed_wpm / 60 / 680)))
+            previous = report.get("recent_concepts", []) + [
+                {key: item[key] for key in ("title", "concept")} for item in stories
+            ]
+            with inference(config, folder / "llama.log") as generate:
+                draft = story(generate, location, config, scenes, previous, report["seed"] + index,
+                              log=story_log)
+            write_json(draft_path, draft)
+            story_log(f"draft completed in {elapsed_text(time.monotonic() - draft_started)}: "
+                      f"{draft['title']} ({draft['words']:,} words)")
+        else:
+            draft = read_json(draft_path)
+            story_log(f"draft reused: {draft['title']} ({draft['words']:,} words)")
+        transcript = location / "narration.txt"
+        body = read(location / "story.txt").partition("\n")[2]
+        write(transcript, prepare_text(body))
+        audio = location / "narration.wav"
+        reuse_audio = audio.is_file()
+        narration_started = time.monotonic()
+        story_log("checking saved narration" if reuse_audio else "narration started")
+        with narration_progress(audio, story_log, narration_started):
+            duration = create_voice(transcript, audio, profile_file=folder / "category/voice.json", timeout=7200)
+        validate_narration(audio)
+        narration_elapsed = time.monotonic() - narration_started
+        files = {path.name: sha256(path) for path in (location / "story.txt", transcript, audio)}
+        stories.append({**draft, "run_id": location.name, "category": "wizard", "audio": str(audio),
+                        "seconds": duration, "files": files})
+        if not reuse_audio:
+            stories[-1]["narration_render_seconds"] = round(narration_elapsed, 2)
+        write_json(folder / "manifest.json", report)
+        outcome = "narration reused" if reuse_audio else f"narration completed in {elapsed_text(narration_elapsed)}"
+        story_log(f"{outcome}, {elapsed_text(duration)} of audio. "
+                  f"Story saved ({len(stories)} complete)")
+    duration = sum(item["seconds"] for item in stories) + opening + (len(stories) - 1) * GAP
+    verify_duration(duration, config)
+
+
+def validate_narration(path):
+    with wave.open(str(path), "rb") as track:
+        rate, frames = track.getframerate(), track.getnframes()
+        if track.getsampwidth() != 2 or not rate or not frames:
+            raise ValueError(f"Expected nonempty 16-bit PCM narration: {path}")
+        audible = 0
+        for fraction in (0.05, 0.25, 0.5, 0.75, 0.95):
+            track.setpos(int(frames * fraction))
+            samples = array("h", track.readframes(4 * rate))
+            if sys.byteorder != "little":
+                samples.byteswap()
+            if samples and sum(sample * sample for sample in samples) / len(samples) > 184**2:
+                audible += 1
+        track.setpos(frames - 1)
+        if audible < 3 or len(track.readframes(1)) != 2 * track.getnchannels():
+            raise ValueError(f"Narration is unexpectedly quiet or truncated: {path}")
+
+
+def verify_duration(duration, config):
+    if config["smoke"]:
+        if duration < 120:
+            raise ValueError("Smoke test produced less than two minutes of video")
+        return
+    target = config["duration_minutes"] * 60
+    if abs(duration - target) > target * config["duration_tolerance"]:
+        raise ValueError(f"Measured runtime {duration:.1f}s is outside the requested range around {target:.0f}s")
+
+
+def thumbnail(folder, report, config):
+    brand = read_json(BRAND)
+    design = brand["hogwarts_after_dark"]
+    source = folder / "thumbnail-artwork.png"
+    output = folder / "thumbnail.jpg"
+    settings_path = folder / "thumbnail-settings.json"
+    if not source.exists():
+        failures = []
+        for offset in range(3):
+            seed = report["seed"] + offset
+            prompt_path = folder / "thumbnail-prompt.txt"
+            write(prompt_path, branding.after_dark_prompt(brand, seed))
+            candidate = folder / f"thumbnail-candidate-{offset}.png"
+            try:
+                if not candidate.exists():
+                    run_command(krea.command(prompt_path, candidate, seed=seed),
+                                folder / "thumbnail.log", timeout=900)
+                check_castle_art(candidate)
+            except (OSError, ValueError, subprocess.SubprocessError) as error:
+                failures.append(str(error))
+                write(candidate.with_suffix(".rejected.txt"), str(error))
+                continue
+            write_json(settings_path, {"seed": seed, "steps": krea.DEFAULT_STEPS})
+            candidate.replace(source)
+            break
+        else:
+            raise ValueError(f"Three Krea candidates failed. See thumbnail.log. Last failure: {failures[-1]}")
+    art_checks = check_castle_art(source)
+    settings = read_json(settings_path) if settings_path.exists() else {
+        "seed": report["seed"], "steps": krea.DEFAULT_STEPS,
+    }
+    if not output.exists():
+        preview = folder / "thumbnail-preview.png"
+        overlay = branding.thumbnail(source, preview, brand, design["hook"], config["theme"],
+                                     style=branding.AFTER_DARK, details=design["details"])
+        with Image.open(preview) as image:
+            if any(image.info.get(key) != value for key, value in overlay.items()):
+                raise ValueError("Thumbnail lettering metadata verification failed")
+        save_thumbnail(preview, output)
+    with Image.open(output) as image:
+        if image.format != "JPEG" or image.size != (1280, 720) or output.stat().st_size > youtube.THUMBNAIL_MAX_BYTES:
+            raise ValueError("Expected a YouTube-compatible 1280×720 JPEG thumbnail")
+        image.verify()
+    checksum = sha256(output)
+    if report.get("thumbnail", {}).get("sha256", checksum) != checksum:
+        raise ValueError("The saved production thumbnail changed on disk")
+    report["thumbnail"] = {"model": krea.MODEL, "local": True, "size": [1280, 720],
+                           "sha256": checksum, "file": output.name, **settings, **art_checks}
+
+
+def check_castle_art(source):
+    with Image.open(source) as image:
+        if image.size != (1280, 720):
+            raise ValueError("Unexpected Krea artwork dimensions")
+        image.verify()
+    with Image.open(source) as image:
+        luma = image.convert("L").resize((160, 90), Image.Resampling.BILINEAR)
+    lettering_area = ImageStat.Stat(luma.crop((0, 4, 65, 70))).mean[0]
+    focal_contrast = ImageStat.Stat(luma.crop((87, 10, 155, 74))).stddev[0]
+    if lettering_area > 95 or focal_contrast < 12:
+        raise ValueError("Krea artwork needs a dark lettering area and visible detail on the right")
+    return {"left_luma": round(lettering_area, 1), "right_contrast": round(focal_contrast, 1)}
+
+
+def assemble(folder, report, config):
+    output = folder / "final.mp4"
+    if not output.is_file() or not (folder / "final.json").is_file():
+        write_json(folder / "assembly.json", {
+            "core_intro": str(CORE), "music": str(MUSIC_TRACK), "background_video": str(ROOT / config["background"]),
+            "welcome": str(folder / "welcome.wav"), "stories": report["stories"],
+        })
+        run_command([sys.executable, "-m", "video_assembly.collection", folder / "assembly.json"],
+                    folder / "assembly.log", timeout=21600)
+    return read_json(folder / "final.json")
+
+
+def validate_export(folder, report, config, manifest):
+    output = folder / "final.mp4"
+    info = video_info(output)
+    duration = info["duration"]
+    verify_duration(duration, config)
+    if (not info["audio_codec"] or tuple(info["size"]) != (1920, 1080)
+            or abs(duration - manifest["duration_seconds"]) > 0.3):
+        raise ValueError("Encoded video or audio differs from the verified assembly")
+    for offset in sorted({0, int(duration / 2), int(duration - 3)}):
+        run_command([imageio_ffmpeg.get_ffmpeg_exe(), "-hide_banner", "-v", "error", "-xerror",
+                     "-ss", offset, "-i", output, "-t", 2, "-map", "0:v:0", "-map", "0:a:0",
+                     "-f", "null", "-"], folder / "validation.log", timeout=60)
+    youtube.upload_files(folder)
+    report["final_video_seconds"] = duration
+    write_json(folder / "status.json", {"state": "complete", "video": "final.mp4", "title": "title.txt",
+               "thumbnail": "thumbnail.jpg", "description": "final-description.txt", "duration_seconds": duration})
+
+
+def publish(folder, report):
+    token = Path(os.getenv("VIDEO_YOUTUBE_TOKEN", ROOT / ".youtube/token.json"))
+    receipt = folder / "youtube-upload.json"
+    args = SimpleNamespace(client=ROOT / ".youtube/client.json", token=token, thumbnail=None,
+                           channel_id=youtube.CHANNEL, visibility="public", made_for_kids=False,
+                           non_interactive=True)
+    for attempt in range(3):
+        try:
+            youtube.upload(args, folder, receipt)
+            break
+        except ValueError as error:
+            transient = str(error).startswith(("Network request failed", "YouTube returned HTTP 500",
+                                                 "YouTube returned HTTP 502", "YouTube returned HTTP 503",
+                                                 "YouTube returned HTTP 504"))
+            if not transient or attempt == 2:
+                raise
+            time.sleep(15 * (attempt + 1))
+    saved = read_json(receipt)
+    video_id = saved["video_id"]
+    deadline = time.monotonic() + 7200
+    with oauth() as session:
+        while True:
+            items = youtube.request(session, "GET", f"{youtube.API}/videos", params={
+                "part": "snippet,status,processingDetails", "id": video_id,
+            }).json()["items"]
+            if len(items) != 1 or items[0]["snippet"]["channelId"] != youtube.CHANNEL:
+                raise ValueError("YouTube returned an unexpected video or channel")
+            video = items[0]
+            remote, snippet = video["status"], video["snippet"]
+            processing = video.get("processingDetails", {}).get("processingStatus", "unknown")
+            if remote["uploadStatus"] in {"failed", "rejected", "deleted"} or processing in {"failed", "terminated"}:
+                raise ValueError(f"YouTube processing failed: {remote.get('failureReason', processing)}")
+            if processing == "succeeded" or (
+                processing == "unknown" and remote["uploadStatus"] == "processed"
+            ):
+                break
+            if time.monotonic() >= deadline:
+                raise TimeoutError("YouTube is still processing the saved upload. Resume to verify the same video.")
+            time.sleep(60)
+    tags = read_json(folder / "packaging.json")["tags"]
+    if (remote["privacyStatus"] != "public" or not saved["thumbnail_set"] or not snippet.get("thumbnails")
+            or snippet["title"] != read(folder / "title.txt")
+            or snippet["description"].strip() != read(folder / "final-description.txt")
+            or set(snippet.get("tags", [])) != set(tags)):
+        raise ValueError(f"YouTube metadata, thumbnail or public visibility did not verify for {video_id}")
+    report["publication"] = {"status": "public", "video_id": video_id, "url": f"https://youtu.be/{video_id}",
+                             "processing": "succeeded", "thumbnail_accepted": True}
+
+
+def run(folder, report, config):
+    if config["publish"]:
+        with stage(folder, report, "youtube_preflight"):
+            report["youtube_preflight"] = "Checking YouTube"
+            try:
+                report["youtube_preflight"] = check_youtube_publication(folder / "youtube-upload.json")
+            except (OSError, ValueError) as error:
+                report["youtube_preflight"] = str(error)
+                raise
+            print(report["youtube_preflight"], flush=True)
+    with stage(folder, report, "preflight"):
+        report["dependencies"] = preflight(config)
+        if config["smoke"]:
+            try:
+                check_channel()
+                report["youtube_preflight"] = "Expected channel verified"
+            except (OSError, ValueError) as error:
+                report["youtube_preflight"] = str(error)
+                print(f"YouTube preflight: {error}", flush=True)
+    with stage(folder, report, "thumbnail"):
+        thumbnail(folder, report, config)
+    with stage(folder, report, "welcome"):
+        category = folder / "category"
+        if not category.exists():
+            temp = folder / "category.partial"
+            temp.mkdir(exist_ok=True)
+            snapshot(ROOT / config["category"], temp)
+            temp.replace(category)
+        welcome = folder / "welcome.txt"
+        write(welcome, WELCOME)
+        intro = create_voice(welcome, folder / "welcome.wav", profile_file=category / "voice.json",
+                             paragraph_pause=1.25, timeout=900)
+        validate_narration(folder / "welcome.wav")
+        opening = max(video_info(CORE)["duration"], OPENING_HOLD + PICTURE_FADE,
+                      WELCOME_START + intro + WELCOME_TAIL)
+    with stage(folder, report, "stories_and_narration"):
+        collect_stories(folder, report, config, opening)
+    with stage(folder, report, "render"):
+        manifest = assemble(folder, report, config)
+    with stage(folder, report, "metadata_and_validation"):
+        first_title = report["stories"][0]["title"]
+        others = len(report["stories"]) - 1
+        suffix = f" + {others} Sleep Stories" if others else " | Sleep Story"
+        prefix = f"{config['theme']} | "
+        available = 100 - len(prefix) - len(suffix)
+        title = prefix + first_title[:available].rstrip() + suffix
+        package = {"title": title, "tags": TAGS,
+                   "opening": "Settle in with original, unofficial sleep stories set at Hogwarts after dark.",
+                   "synopsis": "Tonight’s stories include " +
+                   ", ".join(f"“{item['title']}”" for item in report["stories"]) + "."}
+        write_collection_copy(folder, report["stories"], manifest, title_override=title, package=package)
+        validate_export(folder, report, config, manifest)
+    if config["publish"]:
+        try:
+            with stage(folder, report, "publication"):
+                publish(folder, report)
+        except Exception as error:
+            saved = folder / "youtube-upload.json"
+            video_id = read_json(saved).get("video_id") if saved.is_file() else None
+            report["publication"] = {"status": "verification pending" if video_id else "failed",
+                                     "video_id": video_id, "error": str(error)}
+            raise
+    else:
+        report["publication"] = {"status": "disabled"}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--resume", nargs="?", const="latest", metavar="RUN_ID")
+    parser.add_argument("--check", action="store_true")
+    parser.add_argument("--smoke-test", action="store_true")
+    parser.add_argument("--no-publish", action="store_true")
+    parser.add_argument("--duration-minutes", type=float)
+    parser.add_argument("--model", choices=("muse", "gemma"))
+    args = parser.parse_args()
+    if args.resume and any((args.check, args.smoke_test, args.duration_minutes is not None, args.model, args.no_publish)):
+        parser.error("Resume uses the saved run configuration")
+    if args.duration_minutes is not None and not 6 <= args.duration_minutes <= 480:
+        parser.error("Duration must be between 6 and 480 minutes")
+    os.environ.update(HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1", PYTHONUTF8="1")
+    config = read_json(CONFIG)
+    config.update(model=args.model or config["default_model"], smoke=args.smoke_test,
+                  publish=not (args.no_publish or args.smoke_test))
+    if args.duration_minutes is not None:
+        config["duration_minutes"] = args.duration_minutes
+    RUNS.mkdir(parents=True, exist_ok=True)
+    try:
+        with closing(sqlite3.connect(RUNS / "production-queue.sqlite3", timeout=1)) as lock:
+            lock.execute("BEGIN EXCLUSIVE")
+            if args.check:
+                print(preflight(config))
+                if config["publish"]:
+                    print(check_youtube_publication(), flush=True)
+                return 0
+            if args.resume:
+                candidates = sorted(RUNS.glob(f"{PREFIX}*/manifest.json"))
+                if args.resume != "latest":
+                    candidates = [path for path in candidates if path.parent.name == args.resume]
+                else:
+                    incomplete = [path for path in candidates if read_json(path).get("state") != "completed"]
+                    candidates = incomplete or candidates
+                if not candidates:
+                    raise ValueError("No saved production run matched --resume")
+                folder = candidates[-1].parent
+                config = read_json(folder / "production-config.json")
+                report = read_json(folder / "manifest.json")
+                if report.get("state") == "completed":
+                    print(folder / "report.json")
+                    return 0
+            else:
+                suffix = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+                folder = RUNS / f"{PREFIX}{suffix}-{secrets.token_hex(3)}"
+                folder.mkdir()
+                write_json(folder / "production-config.json", config)
+                stage_names = ["preflight", "thumbnail", "welcome", "stories_and_narration", "render",
+                               "metadata_and_validation"]
+                if config["publish"]:
+                    stage_names.append("publication")
+                recent = []
+                for old in sorted(RUNS.glob(f"{PREFIX}*/report.json"))[-3:]:
+                    recent.extend({key: item[key] for key in ("title", "concept")}
+                                  for item in read_json(old)["stories"])
+                report = {"run_id": folder.name, "started_at": utc_now(), "state": "pending",
+                          "stages": {name: {"state": "pending"} for name in stage_names},
+                          "seed": secrets.randbits(31), "stories": [], "recent_concepts": recent[-12:],
+                          "publication": {"status": "pending"}}
+            print(folder, flush=True)
+            report["state"] = "running"
+            try:
+                run(folder, report, config)
+                report["state"] = "completed"
+            except (Exception, KeyboardInterrupt):
+                report["state"] = "failed"
+                raise
+            finally:
+                stories = report["stories"]
+                report.update(
+                    story_count=len(stories), words=sum(item["words"] for item in stories),
+                    story_generation_seconds=sum(item["generation_seconds"] for item in stories),
+                    narration_seconds=sum(item["seconds"] for item in stories),
+                    editorial_corrections=sum(item["editorial_corrections"] for item in stories),
+                    total_production_seconds=(datetime.now(timezone.utc) -
+                                              datetime.fromisoformat(report["started_at"])).total_seconds(),
+                    model=config["models"][config["model"]]["label"],
+                )
+                write_json(folder / "report.json", report)
+                write_json(folder / "manifest.json", report)
+    except (Exception, KeyboardInterrupt) as error:
+        print(str(error) or type(error).__name__, file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

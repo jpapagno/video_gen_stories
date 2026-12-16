@@ -1,0 +1,30 @@
+{
+  "duration_minutes": 240,
+  "story_count": 8,
+  "words_per_minute": 160,
+  "duration_tolerance": 0.05,
+  "scene_words": [500, 900],
+  "attempts": 5,
+  "category": "categories/wizard/v2/category.json",
+  "background": "assets/scenes/hogwarts/campfire-loop.mp4",
+  "theme": "Hogwarts After Dark",
+  "default_model": "muse",
+  "context_tokens": 8192,
+  "temperature": 0.72,
+  "top_p": 0.95,
+  "min_p": 0.05,
+  "models": {
+    "muse": {
+      "label": "Muse Glimmer 30B UD-IQ3_XXS",
+      "server": "${LOCALAPPDATA}/MuseGlimmerBenchmark/vulkan-ranged-b13358/llama-server.exe",
+      "weights": "${USERPROFILE}/.cache/huggingface/hub/models--unsloth--Muse-Glimmer-30B-GGUF/snapshots/*/Muse-Glimmer-30B-UD-IQ3_XXS.gguf",
+      "reasoning_budget": 220
+    },
+    "gemma": {
+      "label": "Gemma 4 12B IT Q4_K_M",
+      "server": "${LOCALAPPDATA}/MuseGlimmerBenchmark/vulkan-ranged-b13358/llama-server.exe",
+      "weights": "${USERPROFILE}/Documents/Codex/*/can-we/work/models/gemma/gemma-4-12b-it-Q4_K_M.gguf",
+      "reasoning_budget": 0
+    }
+  }
+}

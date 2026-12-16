@@ -4,13 +4,67 @@ Turn bedtime-story briefs into narrated sleep videos with a looping campfire bac
 
 ![Sleepy Storykeeper banner](sleepy-storykeeper-banner.png)
 
-## Setup
+## Autonomous production
 
-Follow the [installation guide](docs/installation.md). Run the commands below in PowerShell from the repository root. Generation uses the signed-in Codex CLI for GPT writing and the separate Qwen environment with an NVIDIA CUDA GPU for narration.
+After the one-time setup below, run this command from the repository root in PowerShell.
 
-## Run the pipeline
+```powershell
+.venv\Scripts\python.exe run_pipeline.py
+```
+
+The command drafts and narrates the stories, generates the thumbnail, renders and validates a roughly four-hour video with the channel’s intro, campfire loop and music, then publishes it publicly to Sleepy Story Keeper and verifies YouTube processing. Routine production uses local model inference and requires zero Codex sessions, ChatGPT interactions, or cloud LLM requests.
+
+```mermaid
+flowchart LR
+    A[Local Muse outline] --> B[Prose, continuity review and scene checkpoints]
+    B --> C[Local Qwen narration]
+    C --> D{Measured runtime in range?}
+    D -->|Need more narration| A
+    D -->|Ready| E[FFmpeg render and chapters]
+    K[Local Krea and dark castle lettering] --> E
+    E --> F[Media checks]
+    F --> G[YouTube publish and verify]
+```
+
+### One-time setup
+
+1. Install Python 3.13, Git LFS and the current NVIDIA driver with CUDA and Vulkan support. Use the [installation guide](docs/installation.md) to set up the production and Qwen environments, install `requirements-youtube.txt`, and restore the Fine-tuned Bookkeeper V1 voice and channel media. The production command bundles FFmpeg through `imageio-ffmpeg`. The reference hardware is an RTX 5080 with 16 GiB VRAM. Keep at least 24 GiB free on the output drive for a four-hour run, in addition to local model storage.
+2. Install the Vulkan `llama-server` build configured in [config/production.json](config/production.json). Keep the [Muse Glimmer 30B GGUF](https://huggingface.co/unsloth/Muse-Glimmer-30B-GGUF) file `Muse-Glimmer-30B-UD-IQ3_XXS.gguf` in your Hugging Face cache. The runner reuses the cached model and supports `VIDEO_MUSE_SERVER` and `VIDEO_MUSE_WEIGHTS` for other locations. The explicit Gemma fallback accepts `VIDEO_GEMMA_SERVER` and `VIDEO_GEMMA_WEIGHTS`.
+3. Point `VIDEO_KREA_HOME` at the local Krea installation with `ComfyUI` and its `runtime` virtual environment. Its three weights are `krea2_turbo_fp8_scaled.safetensors` under `models/diffusion_models`, `qwen3vl_4b_fp8_scaled.safetensors` under `models/text_encoders`, and `qwen_image_vae.safetensors` under `models/vae`. Production starts ComfyUI on loopback in offline mode. It uses the approved After Dark prompt, lettering reference, and eight-step 1280×720 workflow.
+4. Follow the [YouTube setup](docs/pipeline.md#upload-to-youtube) once to authorize the channel. The routine command uses the saved token in `.youtube/token.json`, or the path in `VIDEO_YOUTUBE_TOKEN`. Keep credentials and upload receipts out of source control. If the token expires or is revoked, renew it and resume the existing run.
+5. Run a dependency check and a smoke test before production. The smoke test generates one two-scene story, renders it, and checks the configured YouTube account without uploading.
+
+### Commands and recovery
+
+```powershell
+.venv\Scripts\python.exe run_pipeline.py --check
+.venv\Scripts\python.exe run_pipeline.py --smoke-test
+.venv\Scripts\python.exe run_pipeline.py --no-publish
+.venv\Scripts\python.exe run_pipeline.py --duration-minutes 30 --no-publish
+.venv\Scripts\python.exe run_pipeline.py --resume
+.venv\Scripts\python.exe run_pipeline.py --resume production-YYYYMMDD-HHMMSS-ID
+.venv\Scripts\python.exe run_pipeline.py --model gemma --no-publish
+```
+
+Set `VIDEO_VOICE_PYTHON` if the Qwen interpreter is outside `.venv-qwen`. Default duration, scene limits and inference settings are in [config/production.json](config/production.json). Muse uses temperature 0.72, top-p 0.95, min-p 0.05, 8,192 context tokens, and a separate 220-token reasoning allowance.
+
+For unattended recurring production, run the same command from Windows Task Scheduler with the repository as its working directory and the production Python interpreter. This machine's **Sleepy Story Keeper Production** task runs Wednesdays at 4 AM Eastern in the signed-in Windows session. It resumes the latest incomplete standard run before starting a new one.
+
+Every run has a folder under `outputs/pipeline/production-*`. It contains the configuration snapshot, manifest and report, numbered story folders with scene state and editorial attempts, audio, source art and final thumbnail, render logs, final video, metadata and chapters. A publishing run also keeps a resumable upload receipt. Use the manifest to identify the failed stage and resume the same run after resolving it. If YouTube reports an expired upload session, check Studio for the existing upload before attempting a new one.
+
+The terminal and `stories-and-narration.log` show scene and story completion times, reused checkpoints, narration chunk counts, and finished audio durations. The terminal and manifest also show how long each pipeline stage took.
+
+Publishing runs verify the configured channel and open a resumable upload session before generation. The preflight sends zero video bytes and stops the run if YouTube rejects the check. When resuming a run with a saved upload session or video ID, preflight checks the channel and the publication stage uses the existing receipt. Run `--check` to test local dependencies and YouTube upload access on their own. After the actual upload, the run waits for YouTube processing and checks public visibility, the channel, title, description, tags and thumbnail acceptance before reporting success.
+
+Scene and editorial retries are bounded. The continuity review combines deterministic checks for repeated passages, structure, length and state checkpoint validity with a local model review grounded in quoted prose. Review can miss semantic errors. The duration gate uses the measured narration and assembly timeline and stops publication outside the configured tolerance. Muse, Qwen and ComfyUI share the GPU sequentially. Close GPU-intensive applications if preflight reports insufficient VRAM.
+
+Routine generation uses local files and no paid inference services. Normal costs are electricity, disk space and internet bandwidth. Google OAuth and the YouTube Data API are the external production dependencies and use the existing project quota. One-time setup may require downloading model weights and dependencies.
+
+## Individual episodes and legacy tools
 
 To prepare the stories and thumbnail first, then run narration, assembly, and YouTube upload in one background job, follow [Prepare and publish a video](docs/pipeline.md#prepare-and-publish-a-video).
+
+The eight-hour assembly workflow uses at least eight distinct stories with a 30-minute target each, then adds sleep music to reach eight hours total.
 
 1. **Create each episode.** Choose `fae` or `wizard`, start the background worker, and note the run ID. Review the transcript and narration at `review`.
 
@@ -19,12 +73,12 @@ To prepare the stories and thumbnail first, then run narration, assembly, and Yo
 .venv\Scripts\python video_pipeline.py status RUN_ID
 ```
 
-2. **Assemble the collection.** Pass eight reviewed episode IDs in playback order. At `awaiting_thumbnail`, review the welcome script and generate and attach the collection’s single thumbnail. The thumbnail prompt uses a large sleep-focused hook and visibly sleeping characters.
+2. **Assemble the collection.** Pass eight reviewed episode IDs in playback order. At `awaiting_thumbnail`, review the welcome script and the phone-size thumbnail. Hogwarts uses the [Hogwarts After Dark design](docs/pipeline.md#local-thumbnail-generation). Local Krea 2 Turbo makes the background, and the pipeline adds the gold lettering.
 
 ```powershell
 .venv\Scripts\python combine.py COLLECTION_NAME ID_1 ID_2 ID_3 ID_4 ID_5 ID_6 ID_7 ID_8 --background
 .venv\Scripts\python video_pipeline.py status COLLECTION_NAME
-.venv\Scripts\python video_pipeline.py set-collection-thumbnail COLLECTION_NAME path/to/thumbnail.jpg --headline "CAN'T SLEEP?"
+.venv\Scripts\python video_pipeline.py set-collection-thumbnail COLLECTION_NAME outputs/pipeline/COLLECTION_NAME/thumbnail-candidate.jpg
 .venv\Scripts\python video_pipeline.py resume COLLECTION_NAME
 ```
 

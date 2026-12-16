@@ -1,0 +1,42 @@
+{
+  "brand": {
+    "name": "Sleepy Story Keeper",
+    "tagline": "Familiar worlds. Forgotten worries. Peaceful nights.",
+    "colors": {
+      "midnight": "#111B2B",
+      "gold": "#D4B47B",
+      "parchment": "#F5E8CF",
+      "forest": "#283D31"
+    },
+    "display_font": "branding/fonts/Cinzel.ttf",
+    "hook_font": "branding/fonts/CormorantGaramond.ttf",
+    "thumbnail": {
+      "size": [
+        1280,
+        720
+      ],
+      "text_left": 56,
+      "text_width": 480,
+      "hook_sizes": [
+        96,
+        62
+      ],
+      "badge_top": 593,
+      "shade_end": 605
+    },
+    "banner": {
+      "size": [
+        2560,
+        1440
+      ],
+      "safe_area": [
+        1546,
+        423
+      ],
+      "artwork": "assets/scenes/shire/background.png",
+      "name_size": 103,
+      "tagline_size": 57
+    }
+  },
+  "artwork_sha256": "c2ff5a92a4266dc23c4daae8e6086096c2194754834342812ecb71282e5f66c2"
+}

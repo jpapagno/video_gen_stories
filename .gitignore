@@ -40,6 +40,11 @@ transcripts/runtime/
 *.status.json
 *.status.jsonl
 *.partial.*
+!/artifacts/branding_upgrade/intro_preview.mp3
+!/artifacts/branding_upgrade/fireplace_preview.mp4
+/artifacts/branding_upgrade/category/
+/artifacts/branding_upgrade/intro_preview-chunks-*/
+/artifacts/branding_upgrade/.running
 .venv*/
 outputs/**/*.png
 outputs/**/*.jpg

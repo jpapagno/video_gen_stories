@@ -1,0 +1,14 @@
+Review this Harry Potter or fantasy sleep-story thumbnail against the saved scene and artwork direction.
+
+Franchise lettering
+{franchise}
+
+Hook lettering
+{hook}
+
+Artwork direction
+{artwork}
+
+Inspect the image closely. A pass requires two identifiable characters that appear asleep, each with visibly shut eyelids, naturally resting heads, and relaxed bodies. Lowered gaze, open eyes, or an upright alert posture do not count as sleep. The main location or object cue must be recognizable. The franchise and hook must be clear on the left. Reject added text, signatures, stamps, or watermarks in the artwork, including faint signature-like writing in a corner. Judge the overall scene as it would read in a small feed thumbnail as well as inspecting both faces and the corners.
+
+Return decision as exactly pass or retry. Return notes with a short description of the visible evidence, naming each sleeper's eyes and the recovered scene cue. If you cannot tell whether both sets of eyes are closed, return retry.

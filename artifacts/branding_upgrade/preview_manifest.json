@@ -1,0 +1,497 @@
+{
+  "schema": 1,
+  "run_id": "branding_upgrade",
+  "preview": true,
+  "seed": 42,
+  "franchise_key": "harry_potter",
+  "franchise": {
+    "franchise": "Harry Potter",
+    "location": "the mending room at twelve Grimmauld Place",
+    "category": "wizard",
+    "version": "v2",
+    "characters": {
+      "Ron Weasley": "ginger hair and freckles",
+      "Hermione Granger": "bushy brown hair"
+    },
+    "scene": "Include a small wooden mantel clock, sewing basket and warm hearth light in the setting.",
+    "briefs": [
+      "Balance a mantel clock whose foot has warped",
+      "Match loose brass buttons to a borrowed winter coat",
+      "Wind a ball of enchanted wool that tangles in moonlight",
+      "Sort a drawer of spools by the sounds their threads make",
+      "Patch a wool blanket with squares saved from worn scarves",
+      "Restore a sewing basket’s velvet lining",
+      "Repair a lamp shade that paints leaves on the ceiling",
+      "Fold and label the last set of hearth blankets before snowfall"
+    ]
+  },
+  "brand": {
+    "name": "Sleepy Story Keeper",
+    "tagline": "Familiar worlds. Forgotten worries. Peaceful nights.",
+    "colors": {
+      "midnight": "#111B2B",
+      "gold": "#D4B47B",
+      "parchment": "#F5E8CF",
+      "forest": "#283D31"
+    },
+    "display_font": "branding/fonts/Cinzel.ttf",
+    "hook_font": "branding/fonts/CormorantGaramond.ttf",
+    "thumbnail": {
+      "size": [
+        1280,
+        720
+      ],
+      "text_left": 56,
+      "text_width": 480,
+      "hook_sizes": [
+        96,
+        62
+      ],
+      "badge_top": 593,
+      "shade_end": 605
+    },
+    "banner": {
+      "size": [
+        2560,
+        1440
+      ],
+      "safe_area": [
+        1546,
+        423
+      ],
+      "artwork": "assets/scenes/shire/background.png",
+      "name_size": 103,
+      "tagline_size": 57
+    }
+  },
+  "selection": {
+    "theme": "comfort",
+    "hook": "Rest Your Weary Mind",
+    "title_template": "Tomorrow Can Wait | Fall Asleep with {franchise} Stories",
+    "title": "Tomorrow Can Wait | Fall Asleep with Harry Potter Stories",
+    "intro_id": "comfort-02",
+    "intro": "If you’re tired in that way that makes even small things feel heavy, you can leave them where they are. Make yourself a warm corner under the covers. The night can hold everything else for a little while. We’ll spend that while in the mending room at twelve Grimmauld Place, where there’s a familiar place to sit and an evening moving at its own pace."
+  },
+  "library": {
+    "overwhelmed": {
+      "hooks": [
+        "Quiet Your Mind",
+        "Let It All Go",
+        "Nothing Needs You Now",
+        "Leave Your Worries Here",
+        "Let the Day Go"
+      ],
+      "titles": [
+        "If Your Mind Won’t Rest | {franchise} Sleep Stories",
+        "Let the Day Go | Gentle {franchise} Bedtime Stories",
+        "Leave Your Worries Behind | {franchise} Stories for Sleep",
+        "When the World Feels Too Loud | {franchise} Sleep Stories"
+      ],
+      "intros": {
+        "overwhelmed-01": "If your mind feels crowded tonight, let the next thought pass without having to follow it. There’s room to leave a few things unfinished. Settle however you’re comfortable, and let the sound of my voice give your attention somewhere easy to land. An ordinary evening is unfolding in {location}. We’ll join it just as it is.",
+        "overwhelmed-02": "If the day is still running through your head, give yourself a moment to let it run on ahead. You can stay here, feeling the weight of the covers where they fall. Let the sounds around you grow familiar. Soon there’s only a quiet room in {location}, and one small thing happening there.",
+        "overwhelmed-03": "Perhaps you’ve been carrying several conversations at once. They can grow faint now, like voices from a room down the hall. Ease your hands into whatever position feels good and let your attention rest lightly on the words. Far from the rush of the day, a little evening task is already under way in {location}.",
+        "overwhelmed-04": "When every little thing has wanted your attention, quiet can take a while to feel natural. Take all the time you need. Let the pillow settle beneath you, and let the next few words be enough to listen to. In {location}, the hour has grown late, and someone is finishing something small before bed."
+      }
+    },
+    "comfort": {
+      "hooks": [
+        "You Can Rest Now",
+        "You’ve Done Enough",
+        "Stay Here a While",
+        "Tomorrow Can Wait",
+        "Rest Your Weary Mind"
+      ],
+      "titles": [
+        "You’ve Done Enough Today | {franchise} Sleep Stories",
+        "Tomorrow Can Wait | Fall Asleep with {franchise} Stories",
+        "A Gentle Place to Rest | {franchise} Bedtime Stories",
+        "Stay Here a While | Cozy {franchise} Stories for Sleep"
+      ],
+      "intros": {
+        "comfort-01": "You’ve done enough for today. Let the bed take a little more of your weight, and give your shoulders time to settle. There’s a quiet kind of company in hearing how someone else spends the end of an ordinary day. So we’ll spend a little time beside someone in {location}, as the evening winds down.",
+        "comfort-02": "If you’re tired in that way that makes even small things feel heavy, you can leave them where they are. Make yourself a warm corner under the covers. The night can hold everything else for a little while. We’ll spend that while in {location}, where there’s a familiar place to sit and an evening moving at its own pace.",
+        "comfort-03": "If you’ve been looking after everyone else today, here’s a little time to be looked after. Pull the blanket where you like it and let your breathing find its own pace. You can listen for as long as it feels good. Somewhere in {location}, someone has settled in for the evening. Let’s keep them company.",
+        "comfort-04": "If you’re longing for somewhere gentle to land, settle into the softest part of the pillow. Give yourself the sort of quiet you would offer someone you love. You can drift in and out of the words as they come. For now, a light is still burning in {location}, where the evening has a little way to go."
+      }
+    },
+    "escapism": {
+      "hooks": [
+        "Leave the World Behind",
+        "Somewhere Far Away",
+        "Beyond Your Worries",
+        "Another World Awaits",
+        "Take the Quiet Road"
+      ],
+      "titles": [
+        "Leave the World Behind | {franchise} Sleep Stories",
+        "Somewhere Far Away | Peaceful {franchise} Bedtime Stories",
+        "Close Your Eyes and Let {franchise} Carry You Away | Sleep Stories",
+        "A Quiet Night Elsewhere | {franchise} Stories for Sleep"
+      ],
+      "intros": {
+        "escapism-01": "If you’ve had your fill of this day, imagine taking a turning you’ve never noticed before. The distance can unfold while you stay exactly where you are, warm and still. As the sounds of home fade a little, follow the light ahead. It brings us to {location}, with just enough of the evening left to see what someone is doing.",
+        "escapism-02": "When everything feels a little too close, it can be pleasant to think of somewhere far away. Let the thought of that distance make the room around you feel a little more spacious. You can rest while the story does the travelling. It’s taking us to {location}, where an unhurried evening is already in progress.",
+        "escapism-03": "If you wish you could step out of the day for a moment, come with me as far as the edge of the story. The sounds here are softer, and there’s time to notice the light. We’ll follow one small detail into {location}. It’s a good hour to find out what people are doing there.",
+        "escapism-04": "If the familiar hours have begun to feel a little cramped, let your imagination stretch out. You might picture the last light disappearing a long way from here. There’s nothing to do with the picture except let it change. It’s evening in {location}, and this is where we’ll spend the next little while."
+      }
+    },
+    "nostalgia": {
+      "hooks": [
+        "Return to the Magic",
+        "Remember the Wonder",
+        "Somewhere Familiar Tonight",
+        "A World You Once Loved",
+        "Back to the Wonder"
+      ],
+      "titles": [
+        "Return to the Magic | {franchise} Bedtime Stories",
+        "A World You Once Loved | {franchise} Stories for Sleep",
+        "Remember the Wonder | A Night of {franchise} Sleep Stories",
+        "Somewhere Familiar Tonight | Cozy {franchise} Bedtime Stories"
+      ],
+      "intros": {
+        "nostalgia-01": "If you’re missing somewhere you used to feel at home, take a moment to remember how it felt to arrive there. Perhaps there was a sound you knew before you saw where it came from. Let that sense of recognition stay with you as we pick up an ordinary evening in {location}.",
+        "nostalgia-02": "Sometimes what you miss is as small as the light in a window at the hour you used to come home. If that feeling has found you tonight, let it keep you company. There’s a place we can visit where little things still feel known by heart. It’s late in {location}, and somebody is still awake.",
+        "nostalgia-03": "If the years feel close together tonight, let your memory settle on something pleasant and ordinary. The feel of a beloved book will do, or the sound a familiar door made. Hold on as lightly as you like. There’s an evening waiting for us in {location}, the kind you might be glad to remember.",
+        "nostalgia-04": "If you’ve been thinking about a story you loved long ago, you may remember its rooms more clearly than its plot. There’s comfort in letting a familiar place open around you again. Get as cosy as you like and come along to {location}, where someone is spending the last quiet hours of the day."
+      }
+    },
+    "immersion": {
+      "hooks": [
+        "Come Sit by the Fire",
+        "Sleep in Another World",
+        "Drift Into the Magic",
+        "Find Your Way Home",
+        "Follow the Warm Light"
+      ],
+      "titles": [
+        "Come Sit by the Fire | {franchise} Sleep Stories",
+        "Drift Into the Magic | {franchise} Stories for Sleep",
+        "Follow the Warm Light | Immersive {franchise} Bedtime Stories",
+        "A Night in Another World | {franchise} Sleep Stories"
+      ],
+      "intros": {
+        "immersion-01": "If you’re craving a little more quiet than this room can give you, think of the sound of a hearth from a comfortable distance. Let the space around it take shape at its own speed. You might notice where the light falls first. That’s where we’ll spend the evening, in {location}, as a small task unfolds.",
+        "immersion-02": "If your attention is restless, give it something small to find. Imagine the feel of wood that has been warmed all evening. Let that one detail be enough until the rest of the room comes into view. We’ve arrived in {location} at a quiet hour, when there’s time to look closely at what’s happening.",
+        "immersion-03": "If you feel far away from everything tonight, let the sounds of an occupied room draw you closer. There might be someone moving about just out of sight, taking their time over a familiar task. You can listen from wherever you’re lying. In {location}, that little bit of evening life is already going on.",
+        "immersion-04": "If you’re ready for the day to grow indistinct, listen for the first small thing you can picture clearly. It might be a change in the light, or a sound from across the room. Let it lead to whatever comes next. The evening we’re about to hear is unfolding quietly in {location}."
+      }
+    }
+  },
+  "settings": {
+    "story": "C:\\Users\\jpapa\\Projects\\video_gen_stories\\artifacts\\branding_upgrade\\preview-source-story.txt",
+    "original_story": "C:\\Users\\jpapa\\Projects\\video_gen_stories\\outputs\\pipeline\\wizard-22680b225e4e\\story.txt",
+    "background": "C:\\Users\\jpapa\\Projects\\video_gen_stories\\assets\\scenes\\hogwarts\\campfire-loop.mp4",
+    "story_model": "gpt-6.2-sol",
+    "story_reasoning": "medium",
+    "minutes": 30,
+    "hours": 8,
+    "words_per_minute": 160,
+    "video_preview": true,
+    "inset_artwork": true,
+    "artwork_provider": null,
+    "upload_visibility": null
+  },
+  "prompts": {
+    "thumbnail": "Create one wide 16:9 cinematic bedtime-story illustration for the Harry Potter franchise, set in the mending room at twelve Grimmauld Place. On the right half, show Ron Weasley (ginger hair and freckles) and Hermione Granger (bushy brown hair) visibly asleep in separate adjoining upholstered chairs, eyes fully closed, faces large and clearly readable, with naturally relaxed heads and hands. Include a small wooden mantel clock, sewing basket and warm hearth light in the setting. Keep both faces and poses comfortably inside the middle 80 percent vertically for crop safety. Reserve the leftmost 45 percent as dark, low-detail midnight-blue negative space for later typography. Cozy fantasy realism, warm firelight, cool night shadows, gentle storybook atmosphere. Render artwork only. No lettering, numbers, logos, watermarks or branding.",
+    "story_briefs": [
+      "Franchise: Harry Potter\nStory setting: the mending room at twelve Grimmauld Place\nRequired lead characters: Ron Weasley, Hermione Granger\nTask for this story: Balance a mantel clock whose foot has warped\n\nBoth named characters must take a meaningful part in the task and be readily identifiable by name in the finished prose. The task is gentle and specific. Use an original plot, with a quiet nightly routine after the task resolves.\nBegin directly inside the scene. Avoid a greeting, listener instructions, an announcement of the story title, or another introduction.\nThe following spoken introduction plays just before this story. Use it as context only. After it, the narrator must move straight into the protagonist's action. Avoid repeating its words or describing its transition a second time.\n\nIf you’re tired in that way that makes even small things feel heavy, you can leave them where they are. Make yourself a warm corner under the covers. The night can hold everything else for a little while. We’ll spend that while in the mending room at twelve Grimmauld Place, where there’s a familiar place to sit and an evening moving at its own pace.",
+      "Franchise: Harry Potter\nStory setting: the mending room at twelve Grimmauld Place\nRequired lead characters: Ron Weasley, Hermione Granger\nTask for this story: Match loose brass buttons to a borrowed winter coat\n\nBoth named characters must take a meaningful part in the task and be readily identifiable by name in the finished prose. The task is gentle and specific. Use an original plot, with a quiet nightly routine after the task resolves.\nBegin directly inside the scene. Avoid a greeting, listener instructions, an announcement of the story title, or another introduction.\n",
+      "Franchise: Harry Potter\nStory setting: the mending room at twelve Grimmauld Place\nRequired lead characters: Ron Weasley, Hermione Granger\nTask for this story: Wind a ball of enchanted wool that tangles in moonlight\n\nBoth named characters must take a meaningful part in the task and be readily identifiable by name in the finished prose. The task is gentle and specific. Use an original plot, with a quiet nightly routine after the task resolves.\nBegin directly inside the scene. Avoid a greeting, listener instructions, an announcement of the story title, or another introduction.\n",
+      "Franchise: Harry Potter\nStory setting: the mending room at twelve Grimmauld Place\nRequired lead characters: Ron Weasley, Hermione Granger\nTask for this story: Sort a drawer of spools by the sounds their threads make\n\nBoth named characters must take a meaningful part in the task and be readily identifiable by name in the finished prose. The task is gentle and specific. Use an original plot, with a quiet nightly routine after the task resolves.\nBegin directly inside the scene. Avoid a greeting, listener instructions, an announcement of the story title, or another introduction.\n",
+      "Franchise: Harry Potter\nStory setting: the mending room at twelve Grimmauld Place\nRequired lead characters: Ron Weasley, Hermione Granger\nTask for this story: Patch a wool blanket with squares saved from worn scarves\n\nBoth named characters must take a meaningful part in the task and be readily identifiable by name in the finished prose. The task is gentle and specific. Use an original plot, with a quiet nightly routine after the task resolves.\nBegin directly inside the scene. Avoid a greeting, listener instructions, an announcement of the story title, or another introduction.\n",
+      "Franchise: Harry Potter\nStory setting: the mending room at twelve Grimmauld Place\nRequired lead characters: Ron Weasley, Hermione Granger\nTask for this story: Restore a sewing basket’s velvet lining\n\nBoth named characters must take a meaningful part in the task and be readily identifiable by name in the finished prose. The task is gentle and specific. Use an original plot, with a quiet nightly routine after the task resolves.\nBegin directly inside the scene. Avoid a greeting, listener instructions, an announcement of the story title, or another introduction.\n",
+      "Franchise: Harry Potter\nStory setting: the mending room at twelve Grimmauld Place\nRequired lead characters: Ron Weasley, Hermione Granger\nTask for this story: Repair a lamp shade that paints leaves on the ceiling\n\nBoth named characters must take a meaningful part in the task and be readily identifiable by name in the finished prose. The task is gentle and specific. Use an original plot, with a quiet nightly routine after the task resolves.\nBegin directly inside the scene. Avoid a greeting, listener instructions, an announcement of the story title, or another introduction.\n",
+      "Franchise: Harry Potter\nStory setting: the mending room at twelve Grimmauld Place\nRequired lead characters: Ron Weasley, Hermione Granger\nTask for this story: Fold and label the last set of hearth blankets before snowfall\n\nBoth named characters must take a meaningful part in the task and be readily identifiable by name in the finished prose. The task is gentle and specific. Use an original plot, with a quiet nightly routine after the task resolves.\nBegin directly inside the scene. Avoid a greeting, listener instructions, an announcement of the story title, or another introduction.\n"
+    ]
+  },
+  "hashes": {
+    "library": "6b7648a6924f184ede3c9dca2fdb19e5f6d0bb84aac19978b46e101dd69a6260",
+    "brand": "e305eef6ea9881bd6816f1308bf5501c6441a60b183ff6017451b6b697791948",
+    "franchise": "793b7332aad0b98a9b3b4affb4bc275ffcf75df0cbe818f8cc338124ad67f7bf",
+    "published_history": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+    "fonts": {
+      "display_font": "f4d83d34d1f6c741193e4acf4b3dff9531e5a67b6aa65228d00a7db72a4e0f34",
+      "hook_font": "b20b7d9626dd956b2c5e558692ad328b1f19e3275e2782db4fa07670d83f35e0"
+    },
+    "category": {
+      "category.json": "32342f9a7c2648bd09387ed76474540202e2ef35bdec930952b48428f92ca3ef",
+      "story-prompt.txt": "be6a7aa37486635218efd6a51e5efc84e2f3ad2421e6b44c3290dfa7f6c05db0",
+      "voice.json": "7a38e7ff26d793ca968646f70cd029fac5fbaffd25d02504fefcbe97219a90e4"
+    },
+    "templates": {
+      "branded-artwork": "5e8fa834dfdf70c0282b39f183528f35027bad60bef820a6d67b45483689501a",
+      "branded-story-brief": "0965bacb91ef6faed0a37284d9cb9ffce74f5f37f2137f25d7b8fb942cc391ee",
+      "branded-story-transition": "6e53ac0a720755593bdef5c2f8faf4330cd97daaa11039958d97bf32e8038661",
+      "branded-banner": "5f0ba9c9193ae40421f302f1348e96ab53ae3153ddb2984601b5988e49ec8fe8",
+      "continuity-outline": "40e9a372e46311a8bb432d952f18d0201f9765379daf7322e09f650515ec43f9",
+      "continuity-part": "036e13abecab7efe5741fba37b7a94c512f0b29f60a7cb9ba636c236228073a5"
+    }
+  },
+  "assets": {
+    "intro_preview.txt": {
+      "path": "intro_preview.txt",
+      "sha256": "5ec1904eeeb00e740f9decc8dd9045d8a80af15ac6a45c3bdd88a2039a81f918",
+      "recorded_at": "2026-12-09T05:45:49.152184+00:00"
+    },
+    "intro-preview-prepared.txt": {
+      "path": "intro-preview-prepared.txt",
+      "sha256": "5ec1904eeeb00e740f9decc8dd9045d8a80af15ac6a45c3bdd88a2039a81f918",
+      "recorded_at": "2026-12-09T05:45:49.154297+00:00"
+    },
+    "voice-profile.json": {
+      "path": "voice-profile.json",
+      "sha256": "7a38e7ff26d793ca968646f70cd029fac5fbaffd25d02504fefcbe97219a90e4",
+      "recorded_at": "2026-12-09T05:45:49.156339+00:00"
+    },
+    "title.txt": {
+      "path": "title.txt",
+      "sha256": "0c658339ca8f79ef5102cc8bf1e2529f82ea905d59f02e069c80c80377487eaf",
+      "recorded_at": "2026-12-09T05:45:49.160395+00:00"
+    },
+    "channel_banner.png": {
+      "path": "channel_banner.png",
+      "sha256": "dcc3c1bf5ee1132dc127448e9228adcee7de617857e95ee4a9b8252efac8f52b",
+      "recorded_at": "2026-12-09T05:45:49.166527+00:00"
+    },
+    "channel_banner_prompt.txt": {
+      "path": "channel_banner_prompt.txt",
+      "sha256": "4a6c438bd01fd16bcd4c24faee5f7ec4d6a87d34462d0f79b7388827895def4a",
+      "recorded_at": "2026-12-09T05:45:49.170637+00:00"
+    },
+    "channel_banner_overlay.json": {
+      "path": "channel_banner_overlay.json",
+      "sha256": "0c59c636ed466e79bf13a89ebc119fbec527e797f4f097689e081c8befa70302",
+      "recorded_at": "2026-12-09T05:45:49.175086+00:00"
+    },
+    "all_intros.md": {
+      "path": "all_intros.md",
+      "sha256": "c88552269c13f8bf193da734be4477dde8661e9a2d6df741d252f05a1e1b3e73",
+      "recorded_at": "2026-12-09T05:45:49.179184+00:00"
+    },
+    "metadata_library.md": {
+      "path": "metadata_library.md",
+      "sha256": "7709c56987751fc34c7dd1e2b1b960c97e5ea3f65d79f5df4a02a0851f90ed97",
+      "recorded_at": "2026-12-09T05:45:49.183325+00:00"
+    },
+    "thumbnail_production_prompt.txt": {
+      "path": "thumbnail_production_prompt.txt",
+      "sha256": "098a997c97bffd9db3efa2493798ddc1e024c2aa69bc9d6a86d561760cac5b41",
+      "recorded_at": "2026-12-09T05:45:49.189287+00:00"
+    },
+    "thumbnail_artwork.png": {
+      "path": "thumbnail_artwork.png",
+      "sha256": "cd7aa4e9fb41f68a15fd7c752dfc8b05d6d1f782bc106e98c6f64e9e16a3f87d",
+      "recorded_at": "2026-12-09T05:45:49.316929+00:00"
+    },
+    "thumbnail_prompt.txt": {
+      "path": "thumbnail_prompt.txt",
+      "sha256": "cb5796d128f2769638d33230196fb1f34de96cfd74d8769b2e25b1c4fd0980f7",
+      "recorded_at": "2026-12-09T05:45:49.321839+00:00"
+    },
+    "thumbnail_preview.png": {
+      "path": "thumbnail_preview.png",
+      "sha256": "15656e615c746c631134a0bd0f604b1b1a20613b466bb97893812cb8400e4af0",
+      "recorded_at": "2026-12-09T05:45:49.485368+00:00"
+    },
+    "intro_preview.wav": {
+      "path": "intro_preview.wav",
+      "sha256": "9448cfdc6939edaef0658ed299ac98da61656230c174ac6cc31b64dabd7dfad2",
+      "recorded_at": "2026-12-09T05:51:40.185186+00:00"
+    },
+    "intro_preview.mp3": {
+      "path": "intro_preview.mp3",
+      "sha256": "50e8b6bc451391c8e81084ea86a020d761a9866a05529bbfe58e953b277e033b",
+      "recorded_at": "2026-12-09T05:51:40.187102+00:00"
+    },
+    "intro_preview.json": {
+      "path": "intro_preview.json",
+      "sha256": "ae79edb2183b2246905c29691170c7ff6b8a3eb637820617e37ed281ba2f010f",
+      "recorded_at": "2026-12-09T05:51:40.188779+00:00"
+    },
+    "voice.log": {
+      "path": "voice.log",
+      "sha256": "b5e77296d87dbad376addebb21b35df14fa3c1930051091139b7f5ced608aa4f",
+      "recorded_at": "2026-12-09T05:51:40.196016+00:00"
+    },
+    "fireplace_preview.mp4": {
+      "path": "fireplace_preview.mp4",
+      "sha256": "0f45428e198641730d63c4c7e4e2155cfa36dd07348bcb5ab7236b00bec98cef",
+      "recorded_at": "2026-12-09T05:51:41.834302+00:00"
+    },
+    "thumbnail_attempted_prompt.txt": {
+      "path": "thumbnail_attempted_prompt.txt",
+      "sha256": "cd747ac6fb3a41b946bfbae85e1fe3aa8a7267f0d7cfaffcd554ff71f7a6fbd9",
+      "recorded_at": "2026-12-09T05:52:29.479036+00:00"
+    },
+    "preview-source-story.txt": {
+      "path": "preview-source-story.txt",
+      "sha256": "d22a9c9960289c97887cfbe56a1a7be07316d1f26b67eed2f5762fb7016d1518",
+      "recorded_at": "2026-12-09T05:52:29.480798+00:00"
+    },
+    "REVIEW.md": {
+      "path": "REVIEW.md",
+      "sha256": "7293d78961a102546448390a4d814551b2e5645a644346fa05dcd69bdc8a42f8",
+      "recorded_at": "2026-12-09T05:52:29.486962+00:00"
+    },
+    "sample_metadata.md": {
+      "path": "sample_metadata.md",
+      "sha256": "1249e30786dbd15a97bbeb3c980851f2da0cd74440c76e272c218ffd97ea3af4",
+      "recorded_at": "2026-12-09T05:52:29.491993+00:00"
+    }
+  },
+  "model_calls": [
+    {
+      "stage": "thumbnail_artwork",
+      "provider": "built-in ImageGen",
+      "model": null,
+      "status": "moderation_blocked",
+      "moderation_stage": "output",
+      "recorded_at": "2026-12-09T05:52:29.375245+00:00",
+      "settings": {
+        "transparent_background": false
+      },
+      "prompt": "Create one wide 16:9 cinematic bedtime-story illustration for the Harry Potter franchise, set in the Hogwarts mending room. On the right half, show Ron Weasley (ginger hair and freckles) and Hermione Granger (bushy brown hair) visibly asleep in separate adjoining upholstered chairs, eyes fully closed, faces large and clearly readable, with naturally relaxed heads and hands. Include a small wooden mantel clock, sewing basket and warm hearth light in the setting. Keep both faces and poses comfortably inside the middle 80 percent vertically for crop safety. Reserve the leftmost 45 percent as dark, low-detail midnight-blue negative space for later typography. Cozy fantasy realism, warm firelight, cool night shadows, gentle storybook atmosphere. Render artwork only. No lettering, numbers, logos, watermarks or branding."
+    },
+    {
+      "stage": "narration",
+      "provider": "local Qwen",
+      "timestamp": "2026-12-09T05:51:40.011960+00:00",
+      "settings": {
+        "status": "complete",
+        "recipe": {
+          "workflow": "custom-voice-v1",
+          "chunks": [
+            "If you’re tired in that way that makes even small things feel heavy, you can leave them where they are. Make yourself a warm corner under the covers. The night can hold everything else for a little while.",
+            "We’ll spend that while in the mending room at twelve Grimmauld Place, where there’s a familiar place to sit and an evening moving at its own pace.",
+            "Ron pressed one finger against the top of the clock and watched its left foot rise from the mantel. He took his finger away. The foot came down with a little wooden knock.",
+            "The clock had been doing this ever since he brought it into the room, and after trying it at both ends of the mantel and twice in the middle, he had established that the fault was in the foot."
+          ],
+          "profile": {
+            "display_name": "Fine-tuned Bookkeeper V1",
+            "engine": "custom_voice",
+            "model": "media/qwen/fine_tuned_bookkeeper_v1",
+            "model_sha256": "51d53087762afdb268ce866ef6000c4f8391677b3bf77bd0a0ff5779ffceeba5",
+            "speaker": "bookkeeper",
+            "chunk_words": 60,
+            "batch_size": 1,
+            "sampling": {
+              "seed": 117,
+              "temperature": 0.7,
+              "top_p": 0.9,
+              "max_new_tokens": 550
+            },
+            "finish": {
+              "tempo": 0.9,
+              "equalizer": {
+                "frequency_hz": 2450,
+                "q": 0.85,
+                "gain_db": 5.1
+              },
+              "high_shelf": {
+                "frequency_hz": 4480,
+                "q": 0.7,
+                "gain_db": 4.23
+              },
+              "speech_level": {
+                "target_dbfs": -27,
+                "peak_dbfs": -12
+              }
+            }
+          },
+          "selected_profile": "C:\\Users\\jpapa\\Projects\\video_gen_stories\\artifacts\\branding_upgrade\\voice-profile.json",
+          "model": "media/qwen/fine_tuned_bookkeeper_v1",
+          "model_fingerprint": {
+            "config.json": "38d4eb6fd262f718d6f68bb1759adc7963c262073f386ca8efc4753dfc4ee946",
+            "model.safetensors": "51d53087762afdb268ce866ef6000c4f8391677b3bf77bd0a0ff5779ffceeba5"
+          },
+          "max_new_tokens": 550,
+          "temperature": 0.7,
+          "top_p": 0.9,
+          "seed": 117,
+          "non_streaming_mode": true,
+          "note": "Speaker conditioning is stored in the checkpoint.",
+          "inference_device": "cpu"
+        },
+        "audio_seconds": 55.05266666666667,
+        "chunk_cache": "C:\\Users\\jpapa\\Projects\\video_gen_stories\\artifacts\\branding_upgrade\\intro_preview-chunks-3729dcaee807"
+      }
+    }
+  ],
+  "validation": {
+    "story": {
+      "title": "The Clock in the Mending Room",
+      "cast_name_mentions": true,
+      "story_opening_words": 72,
+      "story_sha256": "d22a9c9960289c97887cfbe56a1a7be07316d1f26b67eed2f5762fb7016d1518"
+    },
+    "thumbnail": {
+      "dimensions": [
+        1280,
+        720
+      ],
+      "overlay": {
+        "hook": "Rest Your Weary Mind",
+        "franchise": "Harry Potter",
+        "brand": "Sleepy Story Keeper"
+      },
+      "visual_review": {
+        "cast_identified_from_story_and_original_artwork_prompt": [
+          "Ron Weasley",
+          "Hermione Granger"
+        ],
+        "actual_story_setting": "the mending room at twelve Grimmauld Place",
+        "sleeping_requirement_passed": false,
+        "overlay_legible": true,
+        "faces_clear_of_text": true,
+        "imported_artwork_pixels_match_source": true
+      }
+    },
+    "audio": {
+      "seconds": 55.05,
+      "sample_rate": 24000,
+      "estimated_intro_seconds": 27.42,
+      "estimated_story_opening_seconds": 26.24,
+      "mp3_decodes": true
+    },
+    "banner": {
+      "dimensions": [
+        2560,
+        1440
+      ],
+      "safe_area": [
+        1546,
+        423
+      ],
+      "metadata_and_layout_reviewed": true,
+      "under_6mb": true
+    },
+    "video_preview": {
+      "size": [
+        854,
+        480
+      ],
+      "fps": 30.0,
+      "duration": 55.9,
+      "codec": "h264",
+      "audio_codec": "aac",
+      "decodes": true
+    },
+    "automated_tests": {
+      "command": ".venv/Scripts/python -m unittest discover",
+      "passed": 27
+    },
+    "published_history_written_by_preview": false
+  },
+  "created_at": "2026-12-09T05:45:48.716651+00:00",
+  "state": "complete",
+  "updated_at": "2026-12-09T05:51:41.834328+00:00",
+  "artwork_provenance": {
+    "provider": "import",
+    "source": "C:\\Users\\jpapa\\Projects\\video_gen_stories\\outputs\\pipeline\\wizard-22680b225e4e\\imagegen-story-art.png",
+    "source_sha256": "93de463e5cc4779edb17d272cfa0c2c56d7eb898faff9d7e78a3d3b4d944b96f",
+    "prompt": "Create a 16:9 sleep-story illustration for an original, unofficial Harry Potter story. In the snug mending room at Number Twelve, Grimmauld Place, Ron Weasley and Hermione Granger sit close together at a worn wooden table, quietly examining an old mantel clock. Its hinged back faces the viewer, and Hermione angles a soft wandlight into the brasswork to reveal the hidden detail: a tiny hand-painted white teacup on a blue saucer beside a single raised brass peg that lets the clock chime for afternoon tea. Frame the scene in a balanced medium-wide view, with the open clock near the center, Ron and Hermione on either side, and a low fire lending warmth to the room. Make the teacup motif small but clearly legible as a painted shape. Use soft painterly lighting, clear silhouettes, muted amber and warm browns, and gentle shadows for a restful image that can stay on screen throughout narration. Compose the illustration across the full frame with no lettering, numerals, logos, watermarks, or space reserved for thumbnail text.",
+    "timestamp": "2026-12-09T05:45:49.192235+00:00"
+  }
+}

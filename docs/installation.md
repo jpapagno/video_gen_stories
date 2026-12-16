@@ -2,7 +2,7 @@
 
 ## Requirements
 
-Use Windows PowerShell, Python 3.13, Git, and enough disk space for several GB of model files plus generated audio and video. Story writing and collection packaging use the signed-in Codex CLI. Narration requires a CUDA-capable NVIDIA GPU and a compatible driver. Install Git LFS to fetch the bundled Fine-tuned Bookkeeper V1 adapter.
+Use Windows PowerShell, Python 3.13, Git, and enough disk space for model files plus generated audio and video. Standard production uses local Muse, Qwen and Krea. Follow the [production setup](../README.md#one-time-setup) for the Muse and Krea paths. Narration requires a CUDA-capable NVIDIA GPU and a compatible driver. Install Git LFS to fetch the bundled Fine-tuned Bookkeeper V1 adapter. The signed-in Codex CLI applies only to legacy writing and packaging commands.
 
 Clone this repository using its GitHub **Code** URL, then `cd` into the cloned folder. Run all following commands there. No environment activation is necessary.
 
@@ -45,6 +45,8 @@ To use **Fine-tuned Bookkeeper V1**, follow the [pinned Base download and adapte
 Put Kevin MacLeod’s “Deep Relaxation” at `assets/music/deep-relaxation.mp3` for collection assembly and the music-only ending. The repository includes the core intro at `assets/core-intro.mp4`. The [pipeline guide](pipeline.md#combine-episodes-into-a-video) explains where to attach the collection thumbnail. The campfire loop is included in the repository.
 
 Install `requirements-youtube.txt` into `.venv` if you want to upload through the script. Follow the [Google OAuth setup and channel check](pipeline.md#upload-to-youtube) before the first upload.
+
+Once setup is complete, use the [one-command production workflow](pipeline.md#run-the-full-pipeline) to generate, render, and publish a collection.
 
 ## Troubleshooting
 

@@ -73,25 +73,48 @@ def request(session, method, url, expected=(200,), **kwargs):
     return response
 
 
-def transfer(session, video, total, state, receipt, metadata):
-    if "session" not in state:
-        response = request(
-            session, "POST", f"{UPLOAD}/videos",
-            params={"uploadType": "resumable", "part": "snippet,status"},
-            headers={"X-Upload-Content-Length": str(total), "X-Upload-Content-Type": "video/mp4"},
-            json=metadata,
-        )
-        state["session"] = response.headers["Location"]
-        write_json(receipt, state)
-
-    url = state["session"]
+def validate_upload_session(url):
     parsed = urlsplit(url)
     if parsed.scheme != "https" or parsed.netloc not in ("www.googleapis.com", "youtube.googleapis.com"):
         raise ValueError("Unexpected YouTube upload session URL")
+
+
+def start_upload_session(session, total, metadata):
     response = request(
-        session, "PUT", url, (200, 201, 308), data=b"",
+        session, "POST", f"{UPLOAD}/videos",
+        params={"uploadType": "resumable", "part": "snippet,status"},
+        headers={"X-Upload-Content-Length": str(total), "X-Upload-Content-Type": "video/mp4"},
+        json=metadata,
+    )
+    url = response.headers.get("Location", "")
+    validate_upload_session(url)
+    return url
+
+
+def upload_session_status(session, url, total, expected=(200, 201, 308)):
+    validate_upload_session(url)
+    return request(
+        session, "PUT", url, expected, data=b"",
         headers={"Content-Range": f"bytes */{total}"},
     )
+
+
+def check_upload_access(session):
+    total = 1024
+    url = start_upload_session(session, total, {
+        "snippet": {"title": "Sleepy Story Keeper preflight", "categoryId": "24"},
+        "status": {"privacyStatus": "private", "selfDeclaredMadeForKids": False},
+    })
+    upload_session_status(session, url, total, expected=(308,))
+
+
+def transfer(session, video, total, state, receipt, metadata):
+    if "session" not in state:
+        state["session"] = start_upload_session(session, total, metadata)
+        write_json(receipt, state)
+
+    url = state["session"]
+    response = upload_session_status(session, url, total)
     with video.open("rb") as source:
         previous = -1
         while response.status_code == 308:
@@ -117,6 +140,13 @@ def transfer(session, video, total, state, receipt, metadata):
     write_json(receipt, state)
 
 
+def record_publication(folder, receipt, status):
+    if (folder / "branded-metadata.json").is_file():
+        from video_packaging.branding import publish_metadata
+
+        publish_metadata(folder, receipt, status)
+
+
 def run(args):
     folder = RUNS / args.collection
     receipt = folder / "youtube-upload.json"
@@ -139,7 +169,8 @@ def run(args):
             print("Upload incomplete. Rerun the upload command to resume.")
             return
         with connect(args.client, args.token, interactive=not args.non_interactive) as session:
-            report(session, state["video_id"], state["channel_id"])
+            status = report(session, state["video_id"], state["channel_id"])
+            record_publication(folder, state, status)
         return
 
     try:
@@ -201,6 +232,7 @@ def set_visibility(args, receipt):
         write_json(receipt, state)
         if state["visibility"] != args.set_visibility:
             raise ValueError(f"YouTube kept the video {state['visibility']}")
+        record_publication(receipt.parent, state, status)
 
 
 def upload_files(folder, thumbnail_override=None):
@@ -240,6 +272,10 @@ def upload(args, folder, receipt):
         "snippet": {"title": title, "description": description, "categoryId": "24"},
         "status": {"privacyStatus": visibility, "selfDeclaredMadeForKids": made_for_kids},
     }
+    if (folder / "packaging.json").is_file():
+        tags = read_json(folder / "packaging.json").get("tags", [])
+        if tags:
+            metadata["snippet"]["tags"] = tags
     source = {"size": stat.st_size, "mtime_ns": stat.st_mtime_ns}
     if state and (state["source"] != source or state["channel_id"] != args.channel_id):
         raise ValueError("The saved upload belongs to a different source file or channel")
@@ -261,7 +297,8 @@ def upload(args, folder, receipt):
                         headers={"Content-Type": "image/jpeg"}, data=image)
             state["thumbnail_set"] = True
             write_json(receipt, state)
-        report(session, video_id, args.channel_id)
+        status = report(session, video_id, args.channel_id)
+        record_publication(folder, state, status)
 
 
 def main():

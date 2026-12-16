@@ -1,5 +1,6 @@
 """Render a transcript as narration with the local Qwen voice engine."""
 import argparse
+from contextlib import closing, nullcontext
 import os
 from pathlib import Path
 import sqlite3
@@ -20,7 +21,8 @@ def wav_seconds(path):
 
 
 def create_voice(transcript, output, *, profile_file=None, profile=DEFAULT_STORY_PROFILE,
-                 batch_size=None, decoder_device=None, paragraph_pause=None):
+                 batch_size=None, decoder_device=None, paragraph_pause=None, timeout=None,
+                 inference_device="cuda"):
     if not output.exists():
         voice_python = os.getenv("VIDEO_VOICE_PYTHON", ROOT / ".venv-qwen/Scripts/python.exe")
         profile_args = ["--profile-file", profile_file] if profile_file else ["--profile", profile]
@@ -29,15 +31,20 @@ def create_voice(transcript, output, *, profile_file=None, profile=DEFAULT_STORY
             performance_args.extend(["--batch-size", batch_size])
         if decoder_device is not None:
             performance_args.extend(["--decoder-device", decoder_device])
+        if inference_device == "cpu":
+            performance_args.extend(["--inference-device", "cpu"])
         pacing_args = [] if paragraph_pause is None else ["--paragraph-pause", paragraph_pause]
         RUNS.mkdir(parents=True, exist_ok=True)
         # Qwen workers share one GPU, so hold the lock for the whole render.
-        with sqlite3.connect(RUNS / "voice-queue.sqlite3", timeout=86400) as queue:
-            queue.execute("BEGIN EXCLUSIVE")
+        queue_lock = (nullcontext() if inference_device == "cpu" else
+                      closing(sqlite3.connect(RUNS / "voice-queue.sqlite3", timeout=86400)))
+        with queue_lock as queue:
+            if queue is not None:
+                queue.execute("BEGIN EXCLUSIVE")
             if not output.exists():
                 run_command([voice_python, "-m", "voice", "narrate", transcript,
                              *profile_args, *performance_args, *pacing_args,
-                             "--out", output], output.with_name("voice.log"))
+                             "--out", output], output.with_name("voice.log"), timeout=timeout)
     return wav_seconds(output)
 
 

@@ -1,0 +1,14 @@
+Extract a visual setting and one distinctive object from the first story for a bedtime illustration.
+
+Story title
+{title}
+
+Story brief
+{brief}
+
+Default setting
+{location}
+
+Return two short strings. The location should be the small, sheltered spot where the characters settle at the end. Keep the name of the larger setting and use a natural noun phrase that fits after "At night in". If the story names a bench in an alcove on a covered bridge, describe the sheltered stone alcove on the covered bridge, so the picture is framed from the resting spot. A story ending at a castle library window seat should retain the window seat in its location. Use the supplied setting if the brief gives no location.
+
+The cue describes one finished or inactive object in that place, with at most one related architectural or weather detail from the brief. Preserve a specified count if it is important to the object. Describe what a viewer would see after the event has already ended. Leave out character names, actions, tools in use, instructions to the illustrator, lettering, and camera directions. If the brief gives no distinctive object, describe a lamp or window appropriate to the setting.

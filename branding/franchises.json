@@ -1,0 +1,57 @@
+{
+  "harry_potter": {
+    "franchise": "Harry Potter",
+    "location": "the mending room at twelve Grimmauld Place",
+    "category": "wizard",
+    "version": "v2",
+    "characters": {
+      "Ron Weasley": "ginger hair and freckles",
+      "Hermione Granger": "wavy brown hair"
+    },
+    "scene": "Include a small wooden mantel clock, sewing basket and warm hearth light in the setting.",
+    "briefs": [
+      "Balance a mantel clock whose foot has warped",
+      "Match loose brass buttons to a borrowed winter coat",
+      "Wind a ball of enchanted wool that tangles in moonlight",
+      "Sort a drawer of spools by the sounds their threads make",
+      "Patch a wool blanket with squares saved from worn scarves",
+      "Restore a sewing basket’s velvet lining",
+      "Repair a lamp shade that paints leaves on the ceiling",
+      "Fold and label the last set of hearth blankets before snowfall"
+    ]
+  },
+  "lord_of_the_rings": {
+    "franchise": "The Lord of the Rings",
+    "location": "Bag End",
+    "category": "lotr",
+    "version": "v1",
+    "characters": {
+      "Bilbo Baggins": "older hobbit with silver curls and a russet waistcoat",
+      "Frodo Baggins": "younger hobbit with dark curls and a moss-green waistcoat"
+    },
+    "scene": "Round hobbit-hole windows, a low hearth, a patched quilt and amber lamplight.",
+    "briefs": [
+      "Finish a window-seat quilt", "Polish a row of little brass keys",
+      "Sort a tray of garden seeds", "Copy faded recipe cards into a new book",
+      "Patch a well-travelled satchel", "Weave a basket for the apple harvest",
+      "Catalogue sentimental maps", "Mend a stool and wax its wooden seat"
+    ]
+  },
+  "acotar": {
+    "franchise": "A Court of Thorns and Roses",
+    "location": "a quiet Velaris townhouse",
+    "category": "fae",
+    "version": "v1",
+    "characters": {
+      "Feyre Archeron": "golden-brown hair and a paint-stained linen cuff",
+      "Elain Archeron": "soft brown hair and a pale embroidered shawl"
+    },
+    "scene": "Paint brushes, bundles of dry garden herbs and soft starlight over Velaris.",
+    "briefs": [
+      "Press late flowers for a book of colours", "Restore a chipped pot for winter bulbs",
+      "Make paper sachets for dried lavender", "Pair old paint jars with new labels",
+      "Paint a small panel of climbing leaves", "Repair a wooden tray for morning tea",
+      "Bring the balcony plants inside before frost", "Mix the last jar of midnight-blue pigment"
+    ]
+  }
+}

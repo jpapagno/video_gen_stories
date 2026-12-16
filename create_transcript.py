@@ -8,13 +8,14 @@ MODEL = "gpt-6.2-sol"
 REASONING = "medium"
 
 
-def draft_with_continuity(folder, context, minutes, words_per_minute, *, reasoning=REASONING):
+def draft_with_continuity(folder, context, minutes, words_per_minute, *, reasoning=REASONING,
+                          model=MODEL):
     count = (minutes + 9) // 10
     words = round(minutes * words_per_minute / count)
     outline = folder / "story-outline.txt"
     if not outline.exists():
         prompt = render_prompt("continuity-outline", context=context, count=count, words=words)
-        draft_outline = codex_job(folder, "outline", prompt, model=MODEL, reasoning=reasoning)
+        draft_outline = codex_job(folder, "outline", prompt, model=model, reasoning=reasoning)
         if not draft_outline.partition("\n")[2].strip():
             raise ValueError("The outline must include a title and a plan")
         write(outline, draft_outline)
@@ -36,7 +37,7 @@ def draft_with_continuity(folder, context, minutes, words_per_minute, *, reasoni
             prompt = render_prompt("continuity-part", context=context, title=title, plan=plan,
                                    index=index, count=count, words=words, ending=ending,
                                    state=state, previous=previous)
-            response = codex_job(folder, f"writer-{index:02}", prompt, model=MODEL, reasoning=reasoning)
+            response = codex_job(folder, f"writer-{index:02}", prompt, model=model, reasoning=reasoning)
             prose, _, handoff = response.partition("\n[STATE]\n")
             if len(prose.split()) < max(1, round(words * 0.6)) or (index < count and not handoff.strip()):
                 raise ValueError(f"Part {index} is too short or is missing its continuity handoff")
@@ -53,7 +54,7 @@ def create_transcript(folder, run, category, prompt_path):
     base = read(prompt_path)
     context = f"Category writing prompt:\n{base}\n\nEpisode brief:\n{run['brief']}"
     draft_with_continuity(folder, context, run["minutes"], category["words_per_minute"],
-                          reasoning=run.get("reasoning", REASONING))
+                          reasoning=run.get("reasoning", REASONING), model=run.get("model", MODEL))
 
 
 def main():

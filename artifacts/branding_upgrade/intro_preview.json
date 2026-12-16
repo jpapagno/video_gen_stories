@@ -1,0 +1,59 @@
+{
+  "status": "complete",
+  "recipe": {
+    "workflow": "custom-voice-v1",
+    "chunks": [
+      "If you\u2019re tired in that way that makes even small things feel heavy, you can leave them where they are. Make yourself a warm corner under the covers. The night can hold everything else for a little while.",
+      "We\u2019ll spend that while in the mending room at twelve Grimmauld Place, where there\u2019s a familiar place to sit and an evening moving at its own pace.",
+      "Ron pressed one finger against the top of the clock and watched its left foot rise from the mantel. He took his finger away. The foot came down with a little wooden knock.",
+      "The clock had been doing this ever since he brought it into the room, and after trying it at both ends of the mantel and twice in the middle, he had established that the fault was in the foot."
+    ],
+    "profile": {
+      "display_name": "Fine-tuned Bookkeeper V1",
+      "engine": "custom_voice",
+      "model": "media/qwen/fine_tuned_bookkeeper_v1",
+      "model_sha256": "51d53087762afdb268ce866ef6000c4f8391677b3bf77bd0a0ff5779ffceeba5",
+      "speaker": "bookkeeper",
+      "chunk_words": 60,
+      "batch_size": 1,
+      "sampling": {
+        "seed": 117,
+        "temperature": 0.7,
+        "top_p": 0.9,
+        "max_new_tokens": 550
+      },
+      "finish": {
+        "tempo": 0.9,
+        "equalizer": {
+          "frequency_hz": 2450,
+          "q": 0.85,
+          "gain_db": 5.1
+        },
+        "high_shelf": {
+          "frequency_hz": 4480,
+          "q": 0.7,
+          "gain_db": 4.23
+        },
+        "speech_level": {
+          "target_dbfs": -27,
+          "peak_dbfs": -12
+        }
+      }
+    },
+    "selected_profile": "C:\\Users\\jpapa\\Projects\\video_gen_stories\\artifacts\\branding_upgrade\\voice-profile.json",
+    "model": "media/qwen/fine_tuned_bookkeeper_v1",
+    "model_fingerprint": {
+      "config.json": "38d4eb6fd262f718d6f68bb1759adc7963c262073f386ca8efc4753dfc4ee946",
+      "model.safetensors": "51d53087762afdb268ce866ef6000c4f8391677b3bf77bd0a0ff5779ffceeba5"
+    },
+    "max_new_tokens": 550,
+    "temperature": 0.7,
+    "top_p": 0.9,
+    "seed": 117,
+    "non_streaming_mode": true,
+    "note": "Speaker conditioning is stored in the checkpoint.",
+    "inference_device": "cpu"
+  },
+  "audio_seconds": 55.05266666666667,
+  "chunk_cache": "C:\\Users\\jpapa\\Projects\\video_gen_stories\\artifacts\\branding_upgrade\\intro_preview-chunks-3729dcaee807"
+}

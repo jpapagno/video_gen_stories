@@ -1,0 +1,3 @@
+The following spoken introduction plays just before this story. Use it as context only. After it, the narrator must move straight into the protagonist's action. Avoid repeating its words or describing its transition a second time.
+
+{intro}

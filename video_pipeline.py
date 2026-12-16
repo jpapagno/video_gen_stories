@@ -1,11 +1,14 @@
 """Run the Sleepy Storykeeper episode and collection pipeline."""
 import argparse
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
+from functools import partial
+import json
 import os
 from pathlib import Path
 import shutil
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
 from uuid import uuid4
 
 from create_transcript import create_transcript
@@ -14,11 +17,15 @@ from pipeline_io import (CATEGORIES, ROOT, RUNS, identifier, read,
                          read_json, run_command, write, write_json)
 from pipeline_music import MUSIC_TRACK
 from story_creator.prepare import prepare_text
+from video_packaging import branding, krea
 from video_packaging.thumbnail import thumbnail_headline
+from video_packaging.thumbnail_bank import ThumbnailBank
 from voice.speaker import DEFAULT_STORY_PROFILE, load_profile, load_profile_file, sha256
 
-DEFAULT_COLLECTION_STORY_COUNT = 8
+MIN_COLLECTION_STORY_COUNT = 8
+DEFAULT_EPISODE_MINUTES = 30
 DEFAULT_PRODUCTION_HOURS = 8
+THUMBNAIL_REVIEW_SEEDS = (krea.DEFAULT_SEED, 137, 241)
 
 EPISODE_FILES = ("story.txt", "narration.txt", "narration.wav")
 COLLECTION_BACKGROUND = ROOT / "assets/scenes/hogwarts/campfire-loop.mp4"
@@ -107,6 +114,191 @@ def save_thumbnail(artwork, output, *, headline=None):
         temporary.replace(output)
     finally:
         temporary.unlink(missing_ok=True)
+
+
+def render_thumbnail_candidate(folder, *, seed=krea.DEFAULT_SEED, steps=krea.DEFAULT_STEPS,
+                               resolution=krea.DEFAULT_RESOLUTION, prompt_file=None, scene=None,
+                               background=None, layout=None, style=None, hook=None, details=None, artist=None,
+                               bank_entry=None):
+    from PIL import Image, ImageOps
+
+    brand = read_json(branding.CONFIG / "brand.json")
+    standalone = layout is not None
+    layout = dict(layout if layout is not None else read_json(folder / branding.THUMBNAIL_LAYOUT))
+    saved_style = layout.get("style", branding.SLEEPING_CAST)
+    style = style or saved_style
+    if hook is not None:
+        thumbnail_headline(hook)
+        layout["hook"] = hook.strip()
+    layout["style"] = style
+    if isinstance(scene, str) and (style != branding.AFTER_DARK or not scene.strip()):
+        raise ValueError("--scene requires a nonempty Hogwarts After Dark scene description")
+    if details is not None:
+        if style != branding.AFTER_DARK or not details.strip() or "\n" in details or "\r" in details:
+            raise ValueError("--details requires a single line of Hogwarts After Dark text")
+        layout["details"] = details.strip()
+    if style == branding.AFTER_DARK:
+        layout.setdefault("details", brand["hogwarts_after_dark"]["details"])
+    framing = ("scenic" if style == branding.AFTER_DARK else
+               scene.get("framing", "room") if isinstance(scene, dict) else "custom" if prompt_file else "room")
+    candidate = folder / "thumbnail-candidate.jpg"
+    log = folder / "thumbnail-generation.log"
+    with TemporaryDirectory(dir=folder) as work:
+        stage = Path(work)
+        artwork = stage / "thumbnail-artwork.png"
+        try:
+            prepared_prompt = stage / "thumbnail-source-prompt.txt"
+            if bank_entry is not None:
+                source = Path(bank_entry["artwork"])
+                metadata = read_json(source.with_name("thumbnail-generation.json"))
+                write(prepared_prompt, read(Path(bank_entry["prompt"])))
+                shutil.copyfile(source, artwork)
+                generation = {key: metadata[key] for key in
+                              ("model", "seed", "steps", "resolution", "cfg", "sampler", "scheduler")}
+                generation.update(bank_id=bank_entry["id"], source=str(source))
+            elif background is not None:
+                write(prepared_prompt, "Imported letter-free background. See thumbnail-generation.json for its source.")
+                with Image.open(background) as source:
+                    source = ImageOps.exif_transpose(source)
+                    if source.width <= source.height or source.height < 512:
+                        raise ValueError("Background must be landscape and at least 512 pixels high")
+                    source.convert("RGB").save(artwork)
+                generation = {"model": "import", "source": str(background.resolve()),
+                              "source_sha256": sha256(background), "seed": None}
+            else:
+                if prompt_file is not None:
+                    prompt = read(prompt_file)
+                elif style == branding.AFTER_DARK and (standalone or scene is not None or style != saved_style):
+                    scene_text = f"{scene['location']}. {scene['scene']}" if isinstance(scene, dict) else scene
+                    prompt = branding.after_dark_prompt(brand, seed, scene_text)
+                elif style == branding.SLEEPING_CAST and (scene is not None or style != saved_style):
+                    prompt = branding.artwork_prompt(scene or read_json(folder / branding.THUMBNAIL_SCENE))
+                else:
+                    prompt = read(folder / "thumbnail-prompt.txt")
+                write(prepared_prompt, prompt)
+                if artist is None:
+                    run_command(krea.command(prepared_prompt, artwork, seed=seed, steps=steps, resolution=resolution), log)
+                else:
+                    artist(prompt, artwork, seed=seed, steps=steps, resolution=resolution)
+                with Image.open(artwork) as source:
+                    if source.size != krea.RESOLUTIONS[resolution]:
+                        raise ValueError(f"Unexpected Krea canvas dimensions: {source.size}")
+                generation = {"model": krea.MODEL, "seed": seed, "steps": steps, "resolution": resolution,
+                              "cfg": 1, "sampler": "euler", "scheduler": "simple"}
+            composed = stage / "composed.png"
+            overlay = branding.thumbnail(artwork, composed, brand, layout["hook"], layout["franchise"],
+                                         style=style, details=layout.get("details"))
+            preview = stage / "thumbnail-phone.jpg"
+            pending = stage / candidate.name
+            save_thumbnail(composed, pending)
+            with Image.open(pending) as image:
+                image.resize((320, 180), Image.Resampling.LANCZOS).save(preview, quality=93)
+            settings = stage / "thumbnail-generation.json"
+            write_json(settings, {
+                **generation, "framing": framing, "layout": layout, "overlay": overlay,
+                "artwork_sha256": sha256(artwork), "candidate_sha256": sha256(pending),
+                "prompt_sha256": sha256(prepared_prompt),
+            })
+            for file in (prepared_prompt, artwork, preview, settings, pending):
+                file.replace(folder / file.name)
+        except (OSError, ValueError, subprocess.CalledProcessError) as error:
+            with log.open("a", encoding="utf-8") as stream:
+                stream.write(f"\n{error}\n")
+            raise RuntimeError(f"Thumbnail generation failed: {error}. See {log}") from error
+    return candidate
+
+
+def render_bank_cover(folder, scene, seed, *, artist=None):
+    layout = {"franchise": "Harry Potter", "hook": branding.AFTER_DARK_REFERENCE_HOOK, "style": branding.AFTER_DARK}
+    return render_thumbnail_candidate(folder, layout=layout, scene=scene, seed=seed, artist=artist,
+                                      details=branding.AFTER_DARK_REFERENCE_DETAILS)
+
+
+def thumbnail_review_status(folder, *, request_id=None):
+    prompt = folder / "thumbnail-prompt.txt"
+    status = {"state": "awaiting_thumbnail", "thumbnail_prompt": str(prompt)}
+    candidate = folder / "thumbnail-candidate.jpg"
+    try:
+        if not candidate.is_file() or candidate.stat().st_mtime_ns < prompt.stat().st_mtime_ns:
+            reviews = []
+            samples = folder / "thumbnail-review-samples"
+            samples.mkdir(exist_ok=True)
+            scene_path = folder / branding.THUMBNAIL_SCENE
+            layout = read_json(folder / branding.THUMBNAIL_LAYOUT)
+            style = layout.get("style", branding.SLEEPING_CAST)
+            attempts = ([(layout.get("seed", krea.DEFAULT_SEED), None)] if style == branding.AFTER_DARK else
+                        [(seed, None) for seed in THUMBNAIL_REVIEW_SEEDS])
+            if style == branding.SLEEPING_CAST and scene_path.is_file():
+                attempts[-1] = (krea.DEFAULT_SEED, {**read_json(scene_path), "framing": "overhead"})
+            bank_entry = None
+            if style == branding.AFTER_DARK:
+                bank = ThumbnailBank(folder.parent / "thumbnail-bank")
+                bank_entry = bank.get(request_id or folder.name, render=render_bank_cover)
+            for seed, scene in attempts:
+                render_thumbnail_candidate(folder, seed=seed, scene=scene, bank_entry=bank_entry)
+                review = record_thumbnail_review(folder, candidate)
+                sample = samples / f"{review['framing']}-seed-{review['seed']}.jpg"
+                shutil.copyfile(candidate, sample)
+                reviews.append({**review, "image": sample.relative_to(folder).as_posix()})
+                write_json(folder / "thumbnail-review.json", reviews)
+                if review["decision"] != "retry":
+                    break
+        status["thumbnail_candidate"] = str(candidate)
+        generation_path = folder / "thumbnail-generation.json"
+        if generation_path.is_file() and (bank_id := read_json(generation_path).get("bank_id")) is not None:
+            status["thumbnail_bank_id"] = bank_id
+            status["thumbnail_prompt"] = str(folder / "thumbnail-source-prompt.txt")
+        if (folder / "thumbnail-phone.jpg").is_file():
+            status["thumbnail_phone_preview"] = str(folder / "thumbnail-phone.jpg")
+        report = folder / "thumbnail-review.json"
+        if report.is_file():
+            latest = read_json(report)[-1]
+            if latest["candidate_sha256"] == sha256(candidate):
+                status["thumbnail_visual_review"] = latest["decision"]
+                status["thumbnail_review_report"] = str(report)
+    except (OSError, RuntimeError, ValueError) as error:
+        status["thumbnail_error"] = str(error)
+    return status
+
+
+def record_thumbnail_review(folder, candidate):
+    from collection_packaging import review_thumbnail_artwork
+
+    settings = read_json(folder / "thumbnail-generation.json")
+    try:
+        if settings["layout"].get("style") == branding.AFTER_DARK or settings["model"] == "import":
+            result = {"decision": "manual", "notes": "Check the scene and lettering at phone size before attaching."}
+        else:
+            result = review_thumbnail_artwork(folder, candidate, settings["layout"],
+                                              read(folder / "thumbnail-source-prompt.txt"))
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        result = {"decision": "manual", "notes": f"Visual check unavailable. {error}"}
+    return {**result, "seed": settings["seed"], "framing": settings.get("framing", "room"),
+            "candidate_sha256": settings["candidate_sha256"]}
+
+
+def regenerate_thumbnail_candidate(folder, **options):
+    with lock(folder):
+        status_path = folder / "status.json"
+        status = read_json(status_path)
+        if status["state"] != "awaiting_thumbnail":
+            raise ValueError("Expected a run awaiting its thumbnail")
+        run = read_json(folder / "run.json")
+        collection = RUNS / run["collection"] if run["kind"] == "production" else folder
+        with lock(collection) if collection != folder else nullcontext():
+            prepare_collection_assets(collection, read_json(collection / "assembly.json"))
+            candidate = render_thumbnail_candidate(collection, **options)
+            review = record_thumbnail_review(collection, candidate)
+            write_json(collection / "thumbnail-review.json", [review])
+        status.pop("thumbnail_error", None)
+        status.pop("thumbnail_bank_id", None)
+        status["thumbnail_prompt"] = str(candidate.with_name("thumbnail-source-prompt.txt"))
+        status["thumbnail_candidate"] = str(candidate)
+        status["thumbnail_phone_preview"] = str(candidate.with_name("thumbnail-phone.jpg"))
+        status["thumbnail_visual_review"] = review["decision"]
+        status["thumbnail_review_report"] = str(candidate.with_name("thumbnail-review.json"))
+        write_json(status_path, status)
+    print(candidate)
 
 
 def is_story_episode(run):
@@ -212,8 +404,7 @@ def prepare_collection_assets(folder, preset):
     welcome_text = folder / "welcome.txt"
     if preset.get("welcome_profile") and not welcome_text.exists() and not Path(preset["welcome"]).exists():
         write(welcome_text, welcome_script(preset["stories"], franchise=preset.get("franchise")))
-    plan_thumbnail(folder, preset["stories"], reasoning=preset.get("reasoning"),
-                   franchise=preset.get("franchise"))
+    plan_thumbnail(folder, preset["stories"], reasoning=preset.get("reasoning"), franchise=preset.get("franchise"))
 
 
 def resume(folder):
@@ -253,7 +444,8 @@ def resume(folder):
             welcome_text = folder / "welcome.txt"
             prepare_collection_assets(folder, preset)
             if not (folder / "thumbnail.jpg").exists():
-                status = {"state": "awaiting_thumbnail", "thumbnail_prompt": "thumbnail-prompt.txt"}
+                status = thumbnail_review_status(folder)
+                status["thumbnail_prompt"] = Path(status["thumbnail_prompt"]).name
                 if not preset.get("background_video") and preset["stories"][0].get("art"):
                     status["thumbnail_reference"] = preset["stories"][0]["art"]
                 write_json(folder / "status.json", status)
@@ -350,9 +542,9 @@ def resume_production(folder, run):
                     prepare_collection(collection, run["episode_runs"], allow_drafts=True)
                 with lock(collection):
                     prepare_collection_assets(collection, read_json(collection / "assembly.json"))
-                write_json(status_path, {"state": "awaiting_thumbnail",
-                                        "thumbnail_prompt": str(collection / "thumbnail-prompt.txt"),
-                                        "welcome": str(collection / "welcome.txt")})
+                    status = thumbnail_review_status(collection, request_id=folder.name)
+                status["welcome"] = str(collection / "welcome.txt")
+                write_json(status_path, status)
                 return
 
             status = read_json(collection / "status.json")
@@ -431,6 +623,11 @@ def preview_collection(folder):
 
 
 def main(argv=None, *, prog=None, subcommand_help=False):
+    if (argv if argv is not None else sys.argv[1:])[:1] == ["branded"]:
+        from branded_pipeline import main as branded_main
+
+        branded_main((argv if argv is not None else sys.argv[1:])[1:])
+        return
     parser = argparse.ArgumentParser(description=__doc__, prog=prog)
     commands = parser.add_subparsers(dest="action", required=True)
     episode = commands.add_parser("produce", help="Create one narrated story episode")
@@ -448,8 +645,10 @@ def main(argv=None, *, prog=None, subcommand_help=False):
     for command in (collection, production):
         command.add_argument("name", type=identifier)
         command.add_argument("episodes", nargs="+", type=identifier, help="Episode IDs in playback order")
-        command.add_argument("--story-count", type=int, default=DEFAULT_COLLECTION_STORY_COUNT,
-                             help="Expected number of episodes (default: %(default)s)")
+    collection.add_argument("--story-count", type=int, default=MIN_COLLECTION_STORY_COUNT,
+                            help=f"Expected number of episodes (default and minimum: {MIN_COLLECTION_STORY_COUNT})")
+    production.add_argument("--story-count", type=int, default=MIN_COLLECTION_STORY_COUNT,
+                            help="Expected number of episodes (default: %(default)s)")
     collection.add_argument("--background", action="store_true")
     production.add_argument("--hours", type=int, default=DEFAULT_PRODUCTION_HOURS,
                             help="Minimum runtime including the music ending (default: %(default)s)")
@@ -459,6 +658,25 @@ def main(argv=None, *, prog=None, subcommand_help=False):
     launch.add_argument("--headline", help="Exact hook if the thumbnail changed the planned copy")
     launch.add_argument("--visibility", required=True, choices=("private", "unlisted", "public"))
     launch.add_argument("--background", action="store_true")
+    candidate = commands.add_parser("generate-thumbnail", help="Create a thumbnail with local Krea or existing artwork")
+    candidate.add_argument("run_id", nargs="?", type=identifier, help="Collection or prepared video awaiting review")
+    candidate.add_argument("--output", type=Path, help="Create a standalone thumbnail in this folder")
+    candidate.add_argument("--style", choices=branding.THUMBNAIL_STYLES, help="Override the saved thumbnail style")
+    candidate.add_argument("--hook", help="Short subheading to render")
+    candidate.add_argument("--details", help="Small gold line for Hogwarts After Dark")
+    artwork = candidate.add_mutually_exclusive_group()
+    artwork.add_argument("--background", type=Path, help="Compose a letter-free image without running Krea")
+    artwork.add_argument("--scene", help="Describe the Hogwarts night scene for Krea")
+    artwork.add_argument("--prompt-file", type=Path, help="Use a literal artwork prompt for this candidate")
+    artwork.add_argument("--scene-file", type=Path, help="Render a scene JSON through the branded prompt template")
+    krea.add_sampling_options(candidate)
+    bank = commands.add_parser("thumbnails", help="Get or refill the Hogwarts After Dark thumbnail queue")
+    inventory = bank.add_subparsers(dest="bank_action", required=True)
+    refill = inventory.add_parser("fill", help="Generate covers until the unused queue reaches the target")
+    refill.add_argument("--count", type=int, default=10, help="Target unused inventory (default: %(default)s)")
+    checkout = inventory.add_parser("get", help="Assign a thumbnail to a stable request ID")
+    checkout.add_argument("request_id", type=identifier)
+    inventory.add_parser("status", help="List unused and assigned covers")
     thumbnail = commands.add_parser("set-collection-thumbnail")
     thumbnail.add_argument("run_id", type=identifier)
     thumbnail.add_argument("image", type=Path)
@@ -472,7 +690,7 @@ def main(argv=None, *, prog=None, subcommand_help=False):
         if args.action == "produce":
             version = args.version or ("v2" if args.category == "wizard" else "v1")
             config = CATEGORIES / args.category / version / "category.json"
-            default_minutes = read_json(config).get("default_minutes", 20)
+            default_minutes = read_json(config).get("default_minutes", DEFAULT_EPISODE_MINUTES)
             minutes = args.minutes if args.minutes is not None else default_minutes
             if type(minutes) is not int or minutes < 1 or not args.brief.strip():
                 parser.error("A nonempty brief and positive minutes are required")
@@ -481,11 +699,14 @@ def main(argv=None, *, prog=None, subcommand_help=False):
                         reasoning=args.reasoning, transcript_only=args.transcript_only)
             start(folder, args.background)
         elif args.action in {"collect", "prepare-video"}:
+            if args.action == "collect" and args.story_count < MIN_COLLECTION_STORY_COUNT:
+                parser.error(f"A new video requires at least {MIN_COLLECTION_STORY_COUNT} stories")
             if args.story_count < 1:
                 parser.error("--story-count must be positive")
             if len(args.episodes) != args.story_count:
-                parser.error(f"Expected {args.story_count} episode IDs, got {len(args.episodes)}. "
-                             "Use --story-count to request a different collection length.")
+                count_help = ("Use --story-count for a larger collection." if args.action == "collect"
+                              else "Use --story-count to request a different collection length.")
+                parser.error(f"Expected {args.story_count} episode IDs, got {len(args.episodes)}. {count_help}")
             folder = RUNS / args.name
             if args.action == "prepare-video":
                 if args.hours < 1:
@@ -494,6 +715,39 @@ def main(argv=None, *, prog=None, subcommand_help=False):
             else:
                 prepare_collection(folder, args.episodes)
                 start(folder, args.background)
+        elif args.action == "thumbnails":
+            bank = ThumbnailBank(RUNS / "thumbnail-bank")
+            if args.bank_action == "status":
+                print(json.dumps(bank.status(), indent=2, ensure_ascii=True))
+            elif args.bank_action == "get":
+                print(json.dumps(bank.get(args.request_id, render=render_bank_cover), indent=2, ensure_ascii=True))
+            else:
+                with krea.batch(bank.root) as artist:
+                    for entry in bank.fill(args.count, render=partial(render_bank_cover, artist=artist)):
+                        print(f"Queued {entry['id']:06d}: {entry['thumbnail']}", flush=True)
+                report = bank.status()
+                print(f"Unused: {report['unused']}. Assigned: {report['assigned']}.")
+        elif args.action == "generate-thumbnail":
+            if bool(args.run_id) == bool(args.output):
+                parser.error("Provide a run ID or --output for a standalone thumbnail")
+            scene = read_json(args.scene_file) if args.scene_file else args.scene
+            options = {"seed": args.seed, "steps": args.steps, "resolution": args.resolution,
+                       "prompt_file": args.prompt_file, "background": args.background, "style": args.style,
+                       "hook": args.hook, "details": args.details}
+            if args.run_id:
+                regenerate_thumbnail_candidate(RUNS / args.run_id, scene=scene, **options)
+            else:
+                brand = read_json(branding.CONFIG / "brand.json")
+                layout = {"franchise": "Harry Potter", "hook": brand["hogwarts_after_dark"]["hook"],
+                          "style": args.style or branding.AFTER_DARK}
+                if layout["style"] == branding.SLEEPING_CAST and scene is None:
+                    scene = read_json(branding.CONFIG / "franchises.json")["harry_potter"]
+                folder = args.output.resolve()
+                if (folder / "run.json").exists() or (folder / "manifest.json").exists():
+                    raise ValueError("Choose a separate output folder for a standalone thumbnail")
+                folder.mkdir(parents=True, exist_ok=True)
+                with lock(folder):
+                    print(render_thumbnail_candidate(folder, layout=layout, scene=scene, **options))
         else:
             folder = RUNS / args.run_id
             if args.action == "status":

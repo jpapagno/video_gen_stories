@@ -1,0 +1,8 @@
+Franchise: {franchise}
+Story setting: {location}
+Required lead characters: {cast}
+Task for this story: {task}
+
+Both named characters must take a meaningful part in the task and be readily identifiable by name in the finished prose. The task is gentle and specific. Use an original plot, with a quiet nightly routine after the task resolves.
+Begin directly inside the scene. Avoid a greeting, listener instructions, an announcement of the story title, or another introduction.
+{transition}

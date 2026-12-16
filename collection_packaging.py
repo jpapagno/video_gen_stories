@@ -1,11 +1,15 @@
 """Plan and write one package for the assembled collection."""
+import random
+import subprocess
+
 from create_transcript import MODEL
 from pipeline_music import MUSIC_TRACK, append_music_credit
 from pipeline_io import packaging_fields, read, read_json, render_prompt, write, write_json
 from video_assembly.chapters import timestamp
 from video_packaging.chapters import update_description
 from video_packaging.description import render_description
-from video_packaging.thumbnail import thumbnail_direction, thumbnail_headline
+from video_packaging import branding
+from video_packaging.thumbnail import collection_genre
 
 
 def context_for(stories):
@@ -33,30 +37,69 @@ def welcome_script(stories, *, franchise=None):
 
 def plan_thumbnail(folder, stories, *, reasoning=None, franchise=None):
     prompt_path = folder / "thumbnail-prompt.txt"
-    if prompt_path.exists():
+    layout_path = folder / branding.THUMBNAIL_LAYOUT
+    if prompt_path.is_file() and (layout_path.is_file() or (folder / "thumbnail.jpg").is_file()):
         return
-    genre, label, typography, hook_direction = thumbnail_direction(
-        {story.get("category", "wizard") for story in stories}, len(stories), franchise=franchise)
-    if franchise and franchise.get("thumbnail_headline"):
-        headline = thumbnail_headline(franchise["thumbnail_headline"])
+    categories = {story.get("category", "wizard") for story in stories}
+    settings = next((config for config in read_json(branding.CONFIG / "franchises.json").values()
+                     if {config["category"]} == categories), None)
+    if settings is None:
+        settings = {
+            "franchise": franchise["genre"].removesuffix(" Sleep") if franchise else "Sleepy Story Keeper",
+            "location": franchise["world"] if franchise else "a quiet fantasy sitting room",
+            "scene": "Include a warm hearth and a folded quilt.",
+        }
+    choice = branding.select(read_json(branding.CONFIG / "content.json"), settings, folder.name, branding.history())
+    scene_path = folder / branding.THUMBNAIL_SCENE
+    style = branding.thumbnail_style("wizard" if categories == {"wizard"} else None)
+    if scene_path.is_file():
+        settings = read_json(scene_path)
     else:
-        prompt = render_prompt("collection-thumbnail-plan", genre=genre, hook_direction=hook_direction,
-                               stories=context_for(stories))
-        copy = packaging_fields(folder, "collection-thumbnail-plan", prompt, ("headline",),
-                                model=MODEL if reasoning else None, reasoning=reasoning)
-        headline = thumbnail_headline(copy["headline"])
-    write(folder / "thumbnail_text.txt", headline)
-    write(prompt_path, render_prompt("collection-thumbnail", headline=headline, genre=label,
-                                    typography=typography, first_story=stories[0]["title"],
-                                    first_brief=stories[0].get("brief") or "Use the title and genre for setting."))
+        brief = stories[0].get("brief")
+        if brief and style == branding.SLEEPING_CAST:
+            scene_prompt = render_prompt("thumbnail-scene-plan", title=stories[0]["title"],
+                                         brief=brief, location=settings["location"])
+            try:
+                scene = packaging_fields(folder, "thumbnail-scene-plan", scene_prompt, ("location", "cue"),
+                                         model=MODEL if reasoning else None, reasoning=reasoning,
+                                         timeout=120, attempts=1)
+                if any(len(value.split()) > 40 or "\n" in value.strip() for value in scene.values()):
+                    raise ValueError("Thumbnail scene fields must be short descriptions")
+                settings = {**settings, "location": scene["location"].strip(), "scene": scene["cue"].strip()}
+            except (OSError, ValueError, subprocess.SubprocessError) as error:
+                with (folder / "thumbnail-scene-plan.log").open("a", encoding="utf-8") as log:
+                    log.write(f"Using the configured franchise scene: {error}\n")
+        write_json(scene_path, {key: value for key, value in settings.items()
+                               if key in {"franchise", "location", "scene", "characters"}})
+    write(folder / "thumbnail_text.txt", choice["hook"])
+    layout = {"franchise": settings["franchise"], "hook": choice["hook"], "style": style}
+    if style == branding.AFTER_DARK:
+        seed = random.Random(folder.name).getrandbits(64)
+        layout["seed"] = seed
+        prompt = branding.after_dark_prompt(read_json(branding.CONFIG / "brand.json"), seed)
+    else:
+        prompt = branding.artwork_prompt(settings)
+    write(prompt_path, prompt)
+    write_json(layout_path, layout)
 
 
 def prepare_collection_copy(folder, stories, *, reasoning=None, franchise=None):
     package_path = folder / "packaging.json"
     if package_path.exists():
         return read_json(package_path)
+    branded = folder / "branded-metadata.json"
+    if branded.exists():
+        selection = read_json(branded)
+        package = {
+            "title": selection["title"],
+            "opening": f"Settle in with {len(stories)} original, unofficial {selection['franchise']} sleep stories.",
+            "synopsis": "Tonight’s stories include " + ", ".join(f"“{story['title']}”" for story in stories) + ".",
+            "tags": (franchise or {}).get("tags", []),
+        }
+        write_json(package_path, package)
+        return package
     categories = {story.get("category", "wizard") for story in stories}
-    genre, _, _, _ = thumbnail_direction(categories, len(stories), franchise=franchise)
+    genre = collection_genre(categories, len(stories), franchise=franchise)
     audience = "Harry Potter and Hogwarts" if categories == {"wizard"} else "adult sleep-story listeners"
     if franchise:
         audience = franchise["audience"]
@@ -70,11 +113,20 @@ def prepare_collection_copy(folder, stories, *, reasoning=None, franchise=None):
     return package
 
 
-def write_collection_copy(folder, stories, manifest, *, reasoning=None, franchise=None):
+def review_thumbnail_artwork(folder, image, layout, artwork):
+    prompt = render_prompt("thumbnail-review", artwork=artwork, hook=layout["hook"], franchise=layout["franchise"])
+    result = packaging_fields(folder, "thumbnail-visual-check", prompt, ("decision", "notes"),
+                              image=image, timeout=120, attempts=1)
+    if result["decision"] not in {"pass", "retry"}:
+        raise ValueError("Thumbnail visual check must return pass or retry")
+    return result
+
+
+def write_collection_copy(folder, stories, manifest, *, reasoning=None, franchise=None,
+                          title_override=None, package=None):
     hogwarts = all(story.get("category", "wizard") == "wizard" for story in stories)
     count = len(stories)
-    genre, _, _, _ = thumbnail_direction({story.get("category", "wizard") for story in stories}, count,
-                                        franchise=franchise)
+    genre = collection_genre({story.get("category", "wizard") for story in stories}, count, franchise=franchise)
     story_label = "Sleep Story" if count == 1 else "Sleep Stories"
     theme = genre.removesuffix(story_label).strip().upper()
     title = " ".join(part for part in (f"{count} Original", theme, story_label) if part)
@@ -88,7 +140,13 @@ def write_collection_copy(folder, stories, manifest, *, reasoning=None, franchis
         elif minutes:
             music = f"{minutes} {'minute' if minutes == 1 else 'minutes'}+ {music}"
         title += f" | {music}"
-    package = prepare_collection_copy(folder, stories, reasoning=reasoning, franchise=franchise)
+    if package is None:
+        package = prepare_collection_copy(folder, stories, reasoning=reasoning, franchise=franchise)
+    branded = folder / "branded-metadata.json"
+    if branded.exists():
+        title = read_json(branded)["title"]
+    if title_override is not None:
+        title = title_override
     package["title"] = title
     write_json(folder / "packaging.json", package)
     write(folder / "title.txt", title)

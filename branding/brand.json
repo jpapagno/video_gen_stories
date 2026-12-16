@@ -1,0 +1,50 @@
+{
+  "name": "Sleepy Story Keeper",
+  "tagline": "Familiar worlds. Forgotten worries. Peaceful nights.",
+  "colors": {
+    "midnight": "#111B2B",
+    "gold": "#D4B47B",
+    "parchment": "#F5E8CF",
+    "forest": "#283D31"
+  },
+  "display_font": "branding/fonts/Cinzel.ttf",
+  "hook_font": "branding/fonts/CormorantGaramond.ttf",
+  "thumbnail_font": "branding/fonts/Almendra-Bold.ttf",
+  "thumbnail": {
+    "size": [1280, 720],
+    "text_left": 56,
+    "text_width": 480,
+    "title_sizes": [144, 44],
+    "voice_label": "soft voice",
+    "shade_opacity": 84,
+    "shade_end": 605
+  },
+  "hogwarts_after_dark": {
+    "title_lines": ["Hogwarts", "After Dark"],
+    "hook": "Stories to Fall Asleep To",
+    "details": "Sleep Stories • Soft Voice",
+    "text_center": 374,
+    "text_width": 580,
+    "shade_end": 740,
+    "shade_opacity": 76,
+    "scenes": [
+      "Across the Black Lake, Hogwarts rises on the right over a rocky promontory. The Great Hall's amber windows and a lantern on the far-right parapet reflect in calm blue water, with a bright moon between drifting clouds above the right towers.",
+      "Seen from a snow-covered path, a lamp-lit stone bridge on the right leads to the Hogwarts gatehouse. Warm mullioned windows light the snow on the bridge, high spires silhouette against a soft moon, and a dark hillside fades away to the left.",
+      "Viewed from the far shore after rain, the Hogwarts boathouse and Astronomy Tower rise on the right above wet steps and quiet water. A warm lantern hangs over the boathouse door and its reflection ripples across the lake.",
+      "Viewed from the edge of the Forbidden Forest, a few trees frame the far right while the Hogwarts greenhouses and castle glow beyond a blue bed of mist. Amber panes and distant spires give the unoccupied night scene a clear focal point on the right.",
+      "At the foot of the Astronomy Tower, a narrow terrace with a brass telescope overlooks a sea of blue fog. The tower rises at the far right and a warmly lit Gothic doorway shows detail in its carved stone. A crescent moon illuminates the highlands.",
+      "A long stone viaduct enters from the lower right and rises toward the warm Hogwarts gatehouse after a passing storm. Golden lantern reflections on wet flagstones lead to the silhouette of the castle, with a calm ravine fading into blue mist on the left.",
+      "Seen from below the Great Hall, its high pointed stained-glass windows glow warm amber in the right foreground. A neighboring cloister and tiered turrets recede through soft blue fog. The upper left sky remains open and dark.",
+      "Early autumn at Hogwarts, seen from a dark slope across the valley. The castle glows on the right above a waterfall falling from its cliff, with light catching in the spray. Bronze leaves frame only the far right edge.",
+      "Looking across the Black Lake at the Hogwarts boathouse, a single moored wooden boat rests under a pier lit by tiny lanterns on the bottom right. The castle towers are distant on the right hill, their silhouettes silver beneath a clear starry sky.",
+      "From a high window across the grounds, a quiet stone courtyard occupies the right of the scene. An amber-lit arcade wraps around a small fountain, with distant Hogwarts spires and a low rising moon over the right roofs. A blue mountain valley opens to the left."
+    ]
+  },
+  "banner": {
+    "size": [2560, 1440],
+    "safe_area": [1546, 423],
+    "artwork": "assets/scenes/shire/background.png",
+    "name_size": 103,
+    "tagline_size": 57
+  }
+}

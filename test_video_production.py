@@ -48,6 +48,8 @@ class VideoProductionTest(unittest.TestCase):
         prepare_extension = extend_sleep_music.prepare_extension
         requests = []
         collection_renders = []
+        thumbnail_renders = []
+        thumbnail_reviews = []
         session_url = f"{upload_youtube.UPLOAD}/test-session"
 
         def youtube_request(_session, method, url, *_expected, **kwargs):
@@ -73,6 +75,12 @@ class VideoProductionTest(unittest.TestCase):
             return SimpleNamespace(json=lambda: body)
 
         def run_stage(command, _log):
+            if Path(command[1]).name == "krea.py":
+                prompt = Path(command[2]).read_text(encoding="utf-8")
+                resolution = command[command.index("--resolution") + 1] if "--resolution" in command else "720p"
+                thumbnail_renders.append((command[command.index("--seed") + 1], prompt))
+                Image.new("RGB", video_pipeline.krea.RESOLUTIONS[resolution]).save(command[3])
+                return
             if command[1:3] == ["-m", "video_assembly.collection"]:
                 preset = command[-1]
                 collection_renders.append(preset.parent)
@@ -89,13 +97,23 @@ class VideoProductionTest(unittest.TestCase):
         def write_story(folder, *_args, **_kwargs):
             video_pipeline.write(folder / "story.txt", "The Observatory\n\nAll was quiet.")
 
+        def packaging(_folder, name, *_args, **_kwargs):
+            if name == "thumbnail-scene-plan":
+                return {"location": "a quiet Hogwarts observatory",
+                        "cue": "A glow traces the rim of a brass telescope."}
+            if name == "thumbnail-visual-check":
+                decision = "retry" if len(thumbnail_reviews) < 2 else "pass"
+                thumbnail_reviews.append(decision)
+                return {"decision": decision, "notes": "Fixture visual check."}
+            return {"opening": "Welcome.", "synopsis": "A quiet night."}
+
         with (
             patch.multiple(video_pipeline, RUNS=runs, ROOT=root, COLLECTION_BACKGROUND=core,
                            MUSIC_TRACK=music, run_command=run_stage),
             patch.object(video_pipeline, "create_voice", side_effect=write_voice) as voice,
             patch.object(create_transcript, "draft_with_continuity", side_effect=write_story) as writer,
-            patch.object(collection_packaging, "packaging_fields",
-                         return_value={"headline": "CAN'T SLEEP?", "opening": "Welcome.", "synopsis": "A quiet night."}),
+            patch.object(collection_packaging, "packaging_fields", side_effect=packaging),
+            patch.object(video_pipeline.branding, "thumbnail_style", return_value=video_pipeline.branding.SLEEPING_CAST),
             patch.object(collection, "SIZE", "320:180"),
             patch.multiple(extend_sleep_music, RUNS=runs, MUSIC_TRACK=music),
             patch.object(extend_sleep_music, "prepare_extension",
@@ -112,7 +130,35 @@ class VideoProductionTest(unittest.TestCase):
             video_pipeline.main(["prepare-video", "test-video", episode.name, "--story-count", "1"])
             production = runs / "test-video"
             status = production / "status.json"
-            self.assertTrue(Path(video_pipeline.read_json(status)["thumbnail_prompt"]).is_file())
+            prepared = video_pipeline.read_json(status)
+            self.assertEqual(prepared["state"], "awaiting_thumbnail")
+            self.assertTrue(Path(prepared["thumbnail_prompt"]).is_file())
+            self.assertIn("a quiet Hogwarts observatory", Path(prepared["thumbnail_prompt"]).read_text())
+            candidate = Path(prepared["thumbnail_candidate"])
+            self.assertTrue(candidate.is_file())
+            self.assertEqual(prepared["thumbnail_visual_review"], "pass")
+            self.assertFalse(candidate.with_name("thumbnail.jpg").exists())
+            video_pipeline.main(["resume", production.name])
+            self.assertEqual([seed for seed, _ in thumbnail_renders], ["42", "137", "42"])
+            report = video_pipeline.read_json(candidate.with_name("thumbnail-review.json"))
+            self.assertEqual([attempt["decision"] for attempt in report], ["retry", "retry", "pass"])
+            self.assertEqual(report[-1]["framing"], "overhead")
+            self.assertIn("seen from just above a cushion", thumbnail_renders[-1][1])
+            self.assertTrue(all((candidate.parent / attempt["image"]).is_file() for attempt in report))
+            scene = root / "variant.json"
+            video_pipeline.write_json(scene, {
+                "franchise": "Harry Potter", "location": "the Astronomy Tower",
+                "scene": "A brass telescope stands by the window.",
+            })
+            video_pipeline.main(["generate-thumbnail", production.name, "--seed", "137", "--scene-file", str(scene),
+                                 "--steps", "12", "--resolution", "864p"])
+            self.assertEqual([seed for seed, _ in thumbnail_renders], ["42", "137", "42", "137"])
+            self.assertIn("the Astronomy Tower", thumbnail_renders[-1][1])
+            settings = video_pipeline.read_json(candidate.with_name("thumbnail-generation.json"))
+            self.assertEqual((settings["seed"], settings["steps"], settings["resolution"]), (137, 12, "864p"))
+            self.assertEqual(settings["candidate_sha256"], video_pipeline.sha256(candidate))
+            with Image.open(candidate.with_name("thumbnail-phone.jpg")) as phone:
+                self.assertEqual(phone.size, (320, 180))
             voice.assert_not_called()
             self.assertEqual(requests, [])
 

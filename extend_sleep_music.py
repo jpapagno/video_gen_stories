@@ -102,6 +102,8 @@ def render_extension(folder, run):
     write_json(folder / "final.json", extended)
     for name in ("thumbnail.jpg", "packaging.json"):
         shutil.copyfile(source / name, folder / name)
+    if (source / "branded-metadata.json").exists():
+        shutil.copyfile(source / "branded-metadata.json", folder / "branded-metadata.json")
     stories = assembly["stories"]
     write_collection_copy(folder, stories, extended, franchise=assembly.get("franchise"))
     return extended

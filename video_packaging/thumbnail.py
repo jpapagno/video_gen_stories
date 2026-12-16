@@ -1,33 +1,15 @@
-"""Shared thumbnail and title direction for SleepyStorykeeper."""
-
-SLEEP_HOOK = (
-    "Speak directly to someone who wants to fall asleep. Prefer ‘CAN’T SLEEP?’ or use "
-    "another short hook with an unmistakable sleep cue, such as ‘FALL ASLEEP’ or ‘DRIFT OFF’. "
-    "Choose words that are immediately readable at phone size. Keep story names and plot details out of the hook."
-)
-
-THUMBNAIL_TYPOGRAPHY = (
-    "Use a heavy condensed block serif for the hook, with thick strokes that stay clear at phone size. "
-    "Put the genre label directly below it in a smaller bold cream serif."
-)
+"""Collection genres and review-time thumbnail headlines."""
 
 
-def thumbnail_direction(categories, count, *, franchise=None):
+def collection_genre(categories, count, *, franchise=None):
     plural = "Stories" if count > 1 else "Story"
-    category = next(iter(categories)) if len(categories) == 1 else None
     if franchise:
-        genre = f"{franchise['genre']} {plural}"
-        label = franchise["thumbnail_label"]
-    elif category == "wizard":
-        genre = f"Harry Potter Sleep {plural}"
-        label = "HARRY POTTER"
-    elif category == "fae":
-        genre = f"ACOTAR-Inspired Sleep {plural}"
-        label = genre.upper()
-    else:
-        genre = f"{'Fantasy ' if categories == {'wizard', 'fae'} else ''}Sleep {plural}"
-        label = genre.upper()
-    return genre, label, THUMBNAIL_TYPOGRAPHY, SLEEP_HOOK
+        return f"{franchise['genre']} {plural}"
+    if categories == {"wizard"}:
+        return f"Harry Potter Sleep {plural}"
+    if categories == {"fae"}:
+        return f"ACOTAR-Inspired Sleep {plural}"
+    return f"{'Fantasy ' if categories == {'wizard', 'fae'} else ''}Sleep {plural}"
 
 
 def thumbnail_headline(value):
