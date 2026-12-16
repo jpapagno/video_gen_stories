@@ -12,6 +12,8 @@ After [production setup](../README.md#one-time-setup), run this command in Power
 
 It writes roughly four hours of original Hogwarts After Dark stories with local Muse, narrates them with Qwen, and generates a thumbnail with local Krea. After the last story, music and the campfire loop continue for two to four more hours. Each run chooses a random whole-minute end time within that range and keeps that choice on resume. The run completes after YouTube accepts the public video and its thumbnail and confirms the metadata. The report captures YouTube’s current processing status, and processing continues independently.
 
+The spoken welcome invites listeners to subscribe and announces the first story by title. Both autonomous modes save the script as `welcome.txt` and use the welcome’s measured audio duration to time the first chapter.
+
 The run folder under `outputs/pipeline/production-*/` contains `final.mp4`, `thumbnail.jpg`, `manifest.json`, and `report.json`. The report includes the YouTube URL after a successful upload. Add `--no-publish` to produce the package locally, `--check` to verify dependencies and YouTube access, or `--smoke-test` for a short test without an upload. If a run fails, check its manifest and logs, fix the reported issue, and use `--resume RUN_ID` to continue with the saved settings and upload receipt. See [commands and recovery](../README.md#commands-and-recovery) for examples.
 
 ## Desktop and laptop Git handoff

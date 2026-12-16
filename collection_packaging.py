@@ -12,14 +12,19 @@ from video_packaging import branding
 from video_packaging.thumbnail import collection_genre
 
 
+DEFAULT_SUBSCRIBE = ("Before you drift off, be sure to subscribe for daily sleep content "
+                     "and comment down below what kind of stories you want to hear.")
+
+
 def context_for(stories):
     return "\n".join(f"{index}. {story['title']} {story.get('brief', '')}".strip()
                      for index, story in enumerate(stories, 1))
 
 
-def welcome_script(stories, *, franchise=None):
+def welcome_script(stories, *, franchise=None, story_count=None, subscribe=DEFAULT_SUBSCRIBE):
     categories = {story.get("category", "wizard") for story in stories}
-    bedtime = "an original bedtime story" if len(stories) == 1 else "original bedtime stories"
+    count = len(stories) if story_count is None else story_count
+    bedtime = "an original bedtime story" if count == 1 else "original bedtime stories"
     if franchise:
         world = f"Tonight, we’re stepping into {franchise['world']} for {bedtime}."
     elif categories == {"wizard"}:
@@ -32,7 +37,7 @@ def welcome_script(stories, *, franchise=None):
     else:
         world = f"Tonight, we’ll listen to {bedtime} as the evening winds down."
     first_story = stories[0]["title"].strip().rstrip(".")
-    return render_prompt("collection-welcome", story_world=world, first_story=first_story)
+    return render_prompt("collection-welcome", story_world=world, first_story=first_story, subscribe=subscribe)
 
 
 def plan_thumbnail(folder, stories, *, reasoning=None, franchise=None):

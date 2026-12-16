@@ -80,7 +80,7 @@ class HandoffTests(unittest.TestCase):
                 patch.object(run_pipeline, "media_dependencies"),
                 patch.object(run_pipeline, "publication_preflight"),
                 patch.object(run_pipeline, "validate_thumbnail"),
-                patch.object(run_pipeline, "render_welcome"),
+                patch.object(run_pipeline, "render_welcome") as welcome,
                 patch.object(run_pipeline, "create_voice", return_value=1800) as voice,
                 patch.object(run_pipeline, "validate_narration"),
                 patch.object(run_pipeline, "finish_video", side_effect=finish) as export,
@@ -90,6 +90,8 @@ class HandoffTests(unittest.TestCase):
                         run_pipeline.render_handoff(queue, {"publish": True}, "laptop")
                 run_pipeline.render_handoff(queue, {"publish": True}, "laptop")
             self.assertEqual(voice.call_count, 8)
+            self.assertEqual(welcome.call_args.args[2]["title"], "Story 0")
+            self.assertEqual(welcome.call_args.kwargs["story_count"], 8)
             export.assert_called_once()
             _, _, claims = queue.transaction(handoff.inventory)
             self.assertEqual(claims[0]["state"], "completed")

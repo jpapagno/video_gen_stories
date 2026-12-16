@@ -4,6 +4,6 @@ Take a moment to get comfortable. Let your shoulders soften, and give yourself a
 
 {story_world}
 
-Before you drift off, be sure to subscribe for daily sleep content and comment down below what kind of stories you want to hear.
+{subscribe}
 
 Our first story is {first_story}.

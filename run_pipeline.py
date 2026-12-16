@@ -21,7 +21,7 @@ import wave
 import imageio_ffmpeg
 from PIL import Image, ImageStat
 
-from collection_packaging import write_collection_copy
+from collection_packaging import welcome_script, write_collection_copy
 from create_voice import create_voice
 from pipeline_io import ROOT, RUNS, read, read_json, run_command, write, write_json
 from pipeline_music import MUSIC_TRACK
@@ -42,8 +42,7 @@ CONFIG = ROOT / "config/production.json"
 PREFIX = "production-"
 CORE = ROOT / "assets/core-intro.mp4"
 BRAND = branding.CONFIG / "brand.json"
-WELCOME = ("Welcome to Sleepy Story Keeper. Settle in, let your shoulders rest, and take a slow breath. "
-           "The lamps are low, and beyond the castle windows the night has grown quiet. Our first story begins.")
+SUBSCRIBE = "If you enjoy these quiet evenings, subscribe for more sleep stories."
 TAGS = ["sleep stories", "bedtime stories for adults", "Hogwarts After Dark", "soft voice", "sleepy story keeper"]
 HANDOFF_POLL_SECONDS = 45
 
@@ -171,7 +170,7 @@ def narration_progress(audio, log, started):
         watcher.join()
 
 
-def collect_stories(folder, report, config, opening):
+def collect_stories(folder, report, config):
     target = config["duration_minutes"] * 60
     target_count = max(1, round(config["story_count"] * target / (4 * 3600)))
     smoke = config["smoke"]
@@ -191,6 +190,10 @@ def collect_stories(folder, report, config, opening):
             if sha256(location / name) != checksum:
                 raise ValueError(f"Completed story artifact changed: {location / name}")
         log(f"{location.name} reused: {item['title']} ({elapsed_text(item['seconds'])} of audio)")
+    opening = OPENING_HOLD + PICTURE_FADE
+    if stories:
+        with stage(folder, report, "welcome"):
+            opening = render_welcome(folder, config, stories[0], story_count=1 if smoke else target_count)
     for index in range(len(stories) + 1, target_count + 7):
         elapsed = sum(item["seconds"] for item in stories) + opening + max(0, len(stories) - 1) * GAP
         if stories and (smoke or elapsed >= target * (1 - config["duration_tolerance"])):
@@ -220,6 +223,9 @@ def collect_stories(folder, report, config, opening):
         else:
             draft = read_json(draft_path)
             story_log(f"draft reused: {draft['title']} ({draft['words']:,} words)")
+        if not stories:
+            with stage(folder, report, "welcome"):
+                opening = render_welcome(folder, config, draft, story_count=1 if smoke else target_count)
         transcript = location / "narration.txt"
         body = read(location / "story.txt").partition("\n")[2]
         write(transcript, prepare_text(body))
@@ -431,10 +437,8 @@ def run(folder, report, config):
                 print(f"YouTube preflight: {error}", flush=True)
     with stage(folder, report, "thumbnail"):
         thumbnail(folder, report, config)
-    with stage(folder, report, "welcome"):
-        opening = render_welcome(folder, config)
     with stage(folder, report, "stories_and_narration"):
-        collect_stories(folder, report, config, opening)
+        collect_stories(folder, report, config)
     finish_video(folder, report, config)
 
 
@@ -450,7 +454,7 @@ def publication_preflight(folder, report, config):
             print(report["youtube_preflight"], flush=True)
 
 
-def render_welcome(folder, config, **voice_options):
+def render_welcome(folder, config, first_story, *, story_count, **voice_options):
     category = folder / "category"
     if not category.exists():
         temp = folder / "category.partial"
@@ -458,10 +462,21 @@ def render_welcome(folder, config, **voice_options):
         snapshot(ROOT / config["category"], temp)
         temp.replace(category)
     welcome = folder / "welcome.txt"
-    write(welcome, WELCOME)
-    intro = create_voice(welcome, folder / "welcome.wav", profile_file=category / "voice.json",
+    audio = folder / "welcome.wav"
+    # A completed export or an upload receipt already represents a specific file.
+    if not (folder / "final.mp4").is_file() and not (folder / "youtube-upload.json").is_file():
+        script = welcome_script([first_story], story_count=story_count, subscribe=SUBSCRIBE)
+        previous = read(welcome) if welcome.is_file() else None
+        if previous != script:
+            # Invalidate the encoded mix before replacing the script. An interrupted
+            # resume can then reuse the story WAVs and the encoded campfire footage.
+            for artifact in (folder / "assembly-checkpoints" / "mix.m4a", audio):
+                if artifact.is_file():
+                    artifact.replace(artifact.with_suffix(f".previous{artifact.suffix}"))
+            write(welcome, script)
+    intro = create_voice(welcome, audio, profile_file=category / "voice.json",
                          paragraph_pause=1.25, timeout=900, **voice_options)
-    validate_narration(folder / "welcome.wav")
+    validate_narration(audio)
     return max(video_info(CORE)["duration"], OPENING_HOLD + PICTURE_FADE,
                WELCOME_START + intro + WELCOME_TAIL)
 
@@ -598,7 +613,8 @@ def run_handoff_batch(queue, batch, folder, config):
             validate_thumbnail(folder / "thumbnail.jpg")
         voice_options = {"batch_size": 1, "decoder_device": "cpu"}
         with stage(folder, report, "welcome"):
-            render_welcome(folder, config, **voice_options)
+            first_story = read_json(folder / "input-01.json")
+            render_welcome(folder, config, first_story, story_count=len(batch["stories"]), **voice_options)
         with stage(folder, report, "narration"):
             completed = {item["queue_id"]: item for item in report["stories"]}
             for index, story_id in enumerate(batch["stories"], 1):

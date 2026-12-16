@@ -98,6 +98,43 @@ class YouTubePreflightTest(unittest.TestCase):
 
 
 class VideoProductionTest(unittest.TestCase):
+    def test_restored_welcome_updates_audio_and_mix_before_export(self):
+        with TemporaryDirectory() as directory:
+            folder = Path(directory)
+            (folder / "category").mkdir()
+            (folder / "assembly-checkpoints").mkdir()
+            script = folder / "welcome.txt"
+            welcome = folder / "welcome.wav"
+            mix = folder / "assembly-checkpoints" / "mix.m4a"
+            run_pipeline.write(script, "Our first story begins.")
+            welcome.write_bytes(b"previous welcome")
+            mix.write_bytes(b"previous mix")
+
+            def synthesize(text, output, **options):
+                self.assertEqual(text, script)
+                self.assertEqual(options["paragraph_pause"], 1.25)
+                if not output.exists():
+                    output.write_bytes(b"restored welcome")
+                return 40
+
+            with (patch.object(run_pipeline, "create_voice", side_effect=synthesize),
+                  patch.object(run_pipeline, "validate_narration"),
+                  patch.object(run_pipeline, "video_info", return_value={"duration": 7})):
+                opening = run_pipeline.render_welcome(
+                    folder, {}, {"title": "The Night Watch of the Seventh Stair"}, story_count=8)
+                self.assertEqual(opening, 44)
+                rendered = run_pipeline.read(script)
+                self.assertIn("If you enjoy these quiet evenings, subscribe for more sleep stories.", rendered)
+                self.assertTrue(rendered.endswith("Our first story is The Night Watch of the Seventh Stair."))
+                self.assertEqual(welcome.read_bytes(), b"restored welcome")
+                self.assertFalse(mix.exists())
+                self.assertEqual((folder / "welcome.previous.wav").read_bytes(), b"previous welcome")
+                self.assertEqual(mix.with_suffix(".previous.m4a").read_bytes(), b"previous mix")
+
+                (folder / "final.mp4").touch()
+                run_pipeline.render_welcome(folder, {}, {"title": "A different title"}, story_count=8)
+                self.assertEqual(run_pipeline.read(script), rendered)
+
     def test_collection_resumes_mux_from_finished_assembly_components(self):
         with TemporaryDirectory() as directory:
             folder = Path(directory)
