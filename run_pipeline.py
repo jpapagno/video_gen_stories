@@ -8,12 +8,14 @@ import os
 from pathlib import Path
 import secrets
 import shutil
+import socket
 import sqlite3
 import subprocess
 import sys
 from threading import Event, Thread
 import time
 from types import SimpleNamespace
+from uuid import uuid4
 import wave
 
 import imageio_ffmpeg
@@ -23,6 +25,7 @@ from collection_packaging import write_collection_copy
 from create_voice import create_voice
 from pipeline_io import ROOT, RUNS, read, read_json, run_command, write, write_json
 from pipeline_music import MUSIC_TRACK
+import production_handoff as handoff
 from production_model import inference, model_files
 from production_story import story
 from story_creator.prepare import prepare_text
@@ -75,8 +78,7 @@ def stage(folder, report, name):
         status(folder, report, name, "completed", elapsed_seconds=round(time.monotonic() - started, 2))
 
 
-def preflight(config):
-    executable, weights = model_files(config)
+def media_dependencies(config):
     voice_python = Path(os.getenv("VIDEO_VOICE_PYTHON", ROOT / ".venv-qwen/Scripts/python.exe"))
     category = ROOT / config["category"]
     category_settings = read_json(category)
@@ -87,10 +89,21 @@ def preflight(config):
     references = []
     if profile["engine"] == "voice_clone":
         references.append(ROOT / profile["reference_audio"])
-    for path in (CORE, MUSIC_TRACK, ROOT / config["background"], BRAND, branding.AFTER_DARK_LETTERING,
+    for path in (CORE, MUSIC_TRACK, ROOT / config["background"],
                  voice_python, voice_model / "config.json", voice_model / "model.safetensors",
                  *references,
                  Path(imageio_ffmpeg.get_ffmpeg_exe())):
+        if not path.is_file():
+            raise FileNotFoundError(f"Required local dependency is missing: {path}")
+    required_disk = max(2, 24 * config["duration_minutes"] / 240) * 2**30
+    if shutil.disk_usage(RUNS).free < required_disk:
+        raise RuntimeError(f"Need {math.ceil(required_disk / 2**30)} GiB free for production artifacts")
+
+
+def preflight(config):
+    executable, weights = model_files(config)
+    media_dependencies(config)
+    for path in (BRAND, branding.AFTER_DARK_LETTERING):
         if not path.is_file():
             raise FileNotFoundError(f"Required local dependency is missing: {path}")
     krea.installation()
@@ -99,9 +112,6 @@ def preflight(config):
     required_mib = math.ceil(weights.stat().st_size / 2**20) + 1024
     if max(int(row.rsplit(",", 1)[1]) for row in gpu.splitlines()) < required_mib:
         raise RuntimeError(f"Available VRAM is below the {required_mib} MiB preflight requirement: {gpu}")
-    required_disk = max(2, 24 * config["duration_minutes"] / 240) * 2**30
-    if shutil.disk_usage(RUNS).free < required_disk:
-        raise RuntimeError(f"Need {math.ceil(required_disk / 2**30)} GiB free for production artifacts")
     return {"gpu": gpu, "runtime": executable.name, "weights": weights.name,
             "generation": "Local Vulkan llama.cpp, Qwen TTS, Krea 2 Turbo through offline ComfyUI",
             "external_services": ["YouTube Data API and Google OAuth"], "codex_calls": 0,
@@ -297,15 +307,19 @@ def thumbnail(folder, report, config):
             if any(image.info.get(key) != value for key, value in overlay.items()):
                 raise ValueError("Thumbnail lettering metadata verification failed")
         save_thumbnail(preview, output)
-    with Image.open(output) as image:
-        if image.format != "JPEG" or image.size != (1280, 720) or output.stat().st_size > youtube.THUMBNAIL_MAX_BYTES:
-            raise ValueError("Expected a YouTube-compatible 1280×720 JPEG thumbnail")
-        image.verify()
+    validate_thumbnail(output)
     checksum = sha256(output)
     if report.get("thumbnail", {}).get("sha256", checksum) != checksum:
         raise ValueError("The saved production thumbnail changed on disk")
     report["thumbnail"] = {"model": krea.MODEL, "local": True, "size": [1280, 720],
                            "sha256": checksum, "file": output.name, **settings, **art_checks}
+
+
+def validate_thumbnail(path):
+    with Image.open(path) as image:
+        if image.format != "JPEG" or image.size != (1280, 720) or path.stat().st_size > youtube.THUMBNAIL_MAX_BYTES:
+            raise ValueError("Expected a YouTube-compatible 1280×720 JPEG thumbnail")
+        image.verify()
 
 
 def check_castle_art(source):
@@ -338,7 +352,8 @@ def validate_export(folder, report, config, manifest):
     output = folder / "final.mp4"
     info = video_info(output)
     duration = info["duration"]
-    verify_duration(duration, config)
+    if not config.get("fixed_story_count"):
+        verify_duration(duration, config)
     if (not info["audio_codec"] or tuple(info["size"]) != (1920, 1080)
             or abs(duration - manifest["duration_seconds"]) > 0.3):
         raise ValueError("Encoded video or audio differs from the verified assembly")
@@ -402,15 +417,7 @@ def publish(folder, report):
 
 
 def run(folder, report, config):
-    if config["publish"]:
-        with stage(folder, report, "youtube_preflight"):
-            report["youtube_preflight"] = "Checking YouTube"
-            try:
-                report["youtube_preflight"] = check_youtube_publication(folder / "youtube-upload.json")
-            except (OSError, ValueError) as error:
-                report["youtube_preflight"] = str(error)
-                raise
-            print(report["youtube_preflight"], flush=True)
+    publication_preflight(folder, report, config)
     with stage(folder, report, "preflight"):
         report["dependencies"] = preflight(config)
         if config["smoke"]:
@@ -423,21 +430,41 @@ def run(folder, report, config):
     with stage(folder, report, "thumbnail"):
         thumbnail(folder, report, config)
     with stage(folder, report, "welcome"):
-        category = folder / "category"
-        if not category.exists():
-            temp = folder / "category.partial"
-            temp.mkdir(exist_ok=True)
-            snapshot(ROOT / config["category"], temp)
-            temp.replace(category)
-        welcome = folder / "welcome.txt"
-        write(welcome, WELCOME)
-        intro = create_voice(welcome, folder / "welcome.wav", profile_file=category / "voice.json",
-                             paragraph_pause=1.25, timeout=900)
-        validate_narration(folder / "welcome.wav")
-        opening = max(video_info(CORE)["duration"], OPENING_HOLD + PICTURE_FADE,
-                      WELCOME_START + intro + WELCOME_TAIL)
+        opening = render_welcome(folder, config)
     with stage(folder, report, "stories_and_narration"):
         collect_stories(folder, report, config, opening)
+    finish_video(folder, report, config)
+
+
+def publication_preflight(folder, report, config):
+    if config["publish"]:
+        with stage(folder, report, "youtube_preflight"):
+            report["youtube_preflight"] = "Checking YouTube"
+            try:
+                report["youtube_preflight"] = check_youtube_publication(folder / "youtube-upload.json")
+            except (OSError, ValueError) as error:
+                report["youtube_preflight"] = str(error)
+                raise
+            print(report["youtube_preflight"], flush=True)
+
+
+def render_welcome(folder, config, **voice_options):
+    category = folder / "category"
+    if not category.exists():
+        temp = folder / "category.partial"
+        temp.mkdir(exist_ok=True)
+        snapshot(ROOT / config["category"], temp)
+        temp.replace(category)
+    welcome = folder / "welcome.txt"
+    write(welcome, WELCOME)
+    intro = create_voice(welcome, folder / "welcome.wav", profile_file=category / "voice.json",
+                         paragraph_pause=1.25, timeout=900, **voice_options)
+    validate_narration(folder / "welcome.wav")
+    return max(video_info(CORE)["duration"], OPENING_HOLD + PICTURE_FADE,
+               WELCOME_START + intro + WELCOME_TAIL)
+
+
+def finish_video(folder, report, config):
     with stage(folder, report, "render"):
         manifest = assemble(folder, report, config)
     with stage(folder, report, "metadata_and_validation"):
@@ -467,6 +494,132 @@ def run(folder, report, config):
         report["publication"] = {"status": "disabled"}
 
 
+def refill_handoff(queue, config):
+    workspace = RUNS / "handoff-desktop"
+    workspace.mkdir(exist_ok=True)
+    while True:
+        stories, covers, claims = queue.transaction(handoff.inventory)
+        print(f"Git queue: {len(stories)}/{handoff.STOCK} stories, {len(covers)} thumbnails", flush=True)
+        desired_covers = min(handoff.STOCK // handoff.BATCH_SIZE, len(stories) // handoff.BATCH_SIZE + 1)
+        if len(covers) < desired_covers:
+            kind = "thumbnail"
+        elif len(stories) < handoff.STOCK:
+            kind = "story"
+        else:
+            return
+
+        pending = workspace / f"pending-{kind}.json"
+        if not pending.exists():
+            item_id = f"{datetime.now(timezone.utc):%Y%m%d-%H%M%S-%f}-{uuid4().hex[:8]}"
+            recent_claims = sorted(claims, key=lambda claim: claim["claimed_at"])[-4:]
+            previous = [draft for claim in recent_claims for draft in claim["drafts"]]
+            previous.extend({key: draft[key] for key in ("title", "concept")} for draft in stories)
+            write_json(pending, {"id": item_id, "previous": previous[-handoff.STOCK:],
+                                 "seed": secrets.randbits(31), "config": config})
+        job = read_json(pending)
+        item_id = job["id"]
+        folder = workspace / item_id
+        folder.mkdir(exist_ok=True)
+        if kind == "thumbnail":
+            thumbnail(folder, {"seed": job["seed"]}, job["config"])
+            cover = (folder / "thumbnail.jpg").read_bytes()
+            queue.transaction(lambda checkout: handoff.enqueue(checkout, item_id, cover=cover),
+                              f"Queue Harry Potter thumbnail {item_id}")
+        else:
+            draft_path = folder / "draft.json"
+            if not draft_path.is_file():
+                scenes = round(30 * job["config"]["words_per_minute"] / 680)
+                with inference(job["config"], folder / "llama.log") as generate:
+                    draft = story(generate, folder, job["config"], scenes, job["previous"], job["seed"],
+                                  log=lambda message: print(f"{item_id} {message}", flush=True))
+                body = read(folder / "story.txt").partition("\n")[2]
+                write_json(draft_path, {**draft, "narration": prepare_text(body)})
+            draft = read_json(draft_path)
+            queue.transaction(lambda checkout: handoff.enqueue(checkout, item_id, draft=draft),
+                              f"Queue Harry Potter story {item_id}")
+        pending.unlink()
+
+
+def render_handoff(queue, config, worker):
+    config.update(fixed_story_count=True)
+    media_dependencies(config)
+    batch = queue.transaction(
+        lambda checkout: handoff.claim_batch(checkout, worker, config["publish"], utc_now()),
+        f"Claim eight Harry Potter stories for {worker}")
+    if batch is None:
+        print("Waiting for eight queued stories and a thumbnail.")
+        return
+    if batch["publish"] and not config["publish"]:
+        raise ValueError("This worker already claimed a publishing batch. Use its original publishing mode.")
+    folder = RUNS / batch["id"]
+    folder.mkdir(exist_ok=True)
+    print(folder, flush=True)
+    config["publish"] = batch["publish"]
+    report_path = folder / "report.json"
+    if report_path.is_file():
+        report = read_json(report_path)
+    else:
+        queue.transaction(lambda checkout: handoff.restore_batch(checkout, batch, folder))
+        report = {"run_id": batch["id"], "state": "running", "stories": [], "stages": {}}
+        publication_preflight(folder, report, config)
+        with stage(folder, report, "thumbnail"):
+            validate_thumbnail(folder / "thumbnail.jpg")
+        voice_options = {"batch_size": 1, "decoder_device": "cpu"}
+        with stage(folder, report, "welcome"):
+            render_welcome(folder, config, **voice_options)
+        with stage(folder, report, "narration"):
+            for index, story_id in enumerate(batch["stories"], 1):
+                draft = read_json(folder / f"input-{index:02}.json")
+                location = folder / f"story-{index:02}"
+                location.mkdir(exist_ok=True)
+                transcript = location / "narration.txt"
+                write(transcript, draft.pop("narration"))
+                audio = location / "narration.wav"
+                duration = create_voice(transcript, audio, profile_file=folder / "category/voice.json",
+                                        timeout=7200, **voice_options)
+                validate_narration(audio)
+                report["stories"].append({**draft, "run_id": location.name, "queue_id": story_id,
+                                          "audio": str(audio), "seconds": duration, "category": "wizard"})
+                print(f"{location.name}: {draft['title']} ({elapsed_text(duration)})", flush=True)
+                write_json(folder / "manifest.json", report)
+        finish_video(folder, report, config)
+        report.update(state="completed", video="final.mp4")
+        write_json(folder / "manifest.json", report)
+        write_json(report_path, report)
+    result = {"video_seconds": report["final_video_seconds"], "publication": report["publication"],
+              "narration_seconds": {item["queue_id"]: item["seconds"] for item in report["stories"]}}
+    queue.transaction(lambda checkout: handoff.complete_batch(checkout, batch, result, utc_now()),
+                      f"Complete Harry Potter batch {batch['id']}")
+    print(report["publication"].get("url", report_path), flush=True)
+
+
+def handoff_setting(name):
+    variable = f"VIDEO_HANDOFF_{name.upper()}"
+    if value := os.getenv(variable):
+        return value
+    if shutil.which("git"):
+        result = handoff.git(ROOT, "config", "--local", "--get", f"video.handoff{name}", check=False)
+        if result.returncode == 0:
+            return result.stdout.decode("utf-8").strip()
+    return None
+
+
+def run_handoff(args, config):
+    remote = handoff_setting("repo")
+    if not remote:
+        raise ValueError("Set VIDEO_HANDOFF_REPO to the private Git queue repository URL")
+    with handoff.Queue(remote) as queue:
+        if args.handoff == "refill":
+            refill_handoff(queue, config)
+        elif args.handoff == "worker":
+            render_handoff(queue, config, os.getenv("VIDEO_HANDOFF_WORKER") or socket.gethostname())
+        else:
+            stories, covers, claims = queue.transaction(handoff.inventory)
+            active = [claim["worker"] for claim in claims if claim["state"] == "claimed"]
+            print(f"Harry Potter: {len(stories)}/{handoff.STOCK} queued stories, {len(covers)} thumbnails")
+            print(f"Active batches: {', '.join(active) or 'none'}")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--resume", nargs="?", const="latest", metavar="RUN_ID")
@@ -475,7 +628,18 @@ def main():
     parser.add_argument("--no-publish", action="store_true")
     parser.add_argument("--duration-minutes", type=float)
     parser.add_argument("--model", choices=("muse", "gemma"))
+    handoff_roles = ("refill", "worker", "status", "standalone")
+    parser.add_argument("--handoff", choices=handoff_roles)
     args = parser.parse_args()
+    standalone_options = any((args.resume, args.check, args.smoke_test, args.duration_minutes is not None))
+    if not args.handoff and not standalone_options:
+        args.handoff = handoff_setting("role")
+    if args.handoff and args.handoff not in handoff_roles:
+        parser.error("The configured handoff role must be refill, worker, status, or standalone")
+    if args.handoff == "standalone":
+        args.handoff = None
+    if args.handoff and standalone_options:
+        parser.error("Git handoff uses a fixed queue and resumes outstanding worker claims automatically")
     if args.resume and any((args.check, args.smoke_test, args.duration_minutes is not None, args.model, args.no_publish)):
         parser.error("Resume uses the saved run configuration")
     if args.duration_minutes is not None and not 6 <= args.duration_minutes <= 480:
@@ -488,8 +652,14 @@ def main():
         config["duration_minutes"] = args.duration_minutes
     RUNS.mkdir(parents=True, exist_ok=True)
     try:
+        if args.handoff == "status":
+            run_handoff(args, config)
+            return 0
         with closing(sqlite3.connect(RUNS / "production-queue.sqlite3", timeout=1)) as lock:
             lock.execute("BEGIN EXCLUSIVE")
+            if args.handoff:
+                run_handoff(args, config)
+                return 0
             if args.check:
                 print(preflight(config))
                 if config["publish"]:

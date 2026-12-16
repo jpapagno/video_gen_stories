@@ -1,0 +1,100 @@
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
+
+import production_handoff as handoff
+import run_pipeline
+from pipeline_io import read_json
+
+
+class HandoffTests(unittest.TestCase):
+    def setUp(self):
+        temp = self.enterContext(TemporaryDirectory())
+        self.folder = Path(temp)
+        self.remote = self.folder / "remote.git"
+        handoff.git(self.folder, "init", "--quiet", "--bare", "--initial-branch=main", str(self.remote))
+
+    def seed(self, checkout):
+        for index in range(10):
+            title = f"Story {index}"
+            handoff.enqueue(checkout, f"{index:02}",
+                            draft={"title": title, "concept": title, "narration": "A quiet night."})
+        handoff.enqueue(checkout, "00", cover=b"test cover")
+
+    def test_claim_removes_fifo_batch_and_can_restore_after_restart(self):
+        with handoff.Queue(self.remote) as queue:
+            queue.transaction(self.seed, "Seed queue")
+            batch = queue.transaction(lambda checkout: handoff.claim_batch(checkout, "laptop", True, "now"),
+                                      "Claim stories")
+            self.assertEqual(batch["stories"], [f"{index:02}" for index in range(8)])
+            stories, covers, claims = queue.transaction(handoff.inventory)
+            self.assertEqual([story["title"] for story in stories], ["Story 8", "Story 9"])
+            self.assertEqual(covers, [])
+            self.assertEqual(claims[0]["state"], "claimed")
+
+        with handoff.Queue(self.remote) as queue:
+            resumed = queue.transaction(lambda checkout: handoff.claim_batch(checkout, "laptop", True, "later"),
+                                        "Resume stories")
+            self.assertEqual(resumed, batch)
+            queue.transaction(lambda checkout: handoff.restore_batch(checkout, resumed, self.folder))
+            self.assertEqual(read_json(self.folder / "input-01.json")["title"], "Story 0")
+            self.assertEqual((self.folder / "thumbnail.jpg").read_bytes(), b"test cover")
+            result = {"publication": {"url": "https://example.test/video"}}
+            queue.transaction(lambda checkout: handoff.complete_batch(checkout, batch, result, "done"),
+                              "Complete batch")
+            queue.transaction(lambda checkout: handoff.enqueue(checkout, "00", draft={"title": "Duplicate"}),
+                              "Retry an earlier enqueue")
+            stories, _, claims = queue.transaction(handoff.inventory)
+            self.assertEqual(len(stories), 2)
+            self.assertEqual(claims[0]["state"], "completed")
+            self.assertEqual(claims[0]["publication"], result["publication"])
+
+    def test_conflicting_claim_retries_against_remote_and_cannot_take_same_batch(self):
+        with handoff.Queue(self.remote) as first, handoff.Queue(self.remote) as second:
+            first.transaction(self.seed, "Seed queue")
+            winner = None
+
+            def race(checkout):
+                nonlocal winner
+                result = handoff.claim_batch(checkout, "first", True, "now")
+                if winner is None:
+                    winner = second.transaction(
+                        lambda current: handoff.claim_batch(current, "second", True, "now"), "Claim second")
+                return result
+
+            self.assertIsNone(first.transaction(race, "Claim first"))
+            self.assertEqual(winner["worker"], "second")
+            _, _, claims = first.transaction(handoff.inventory)
+            self.assertEqual([claim["worker"] for claim in claims], ["second"])
+
+    def test_worker_retries_shared_completion_without_rendering_again(self):
+        def finish(folder, report, config):
+            report.update(final_video_seconds=14500, publication={"url": "https://example.test/video"})
+
+        with handoff.Queue(self.remote) as queue:
+            queue.transaction(self.seed, "Seed queue")
+            with (
+                patch.object(run_pipeline, "RUNS", self.folder),
+                patch.object(run_pipeline, "media_dependencies"),
+                patch.object(run_pipeline, "publication_preflight"),
+                patch.object(run_pipeline, "validate_thumbnail"),
+                patch.object(run_pipeline, "render_welcome"),
+                patch.object(run_pipeline, "create_voice", return_value=1800) as voice,
+                patch.object(run_pipeline, "validate_narration"),
+                patch.object(run_pipeline, "finish_video", side_effect=finish) as export,
+            ):
+                with patch.object(handoff, "complete_batch", side_effect=ValueError("push unavailable")):
+                    with self.assertRaisesRegex(ValueError, "push unavailable"):
+                        run_pipeline.render_handoff(queue, {"publish": True}, "laptop")
+                run_pipeline.render_handoff(queue, {"publish": True}, "laptop")
+            self.assertEqual(voice.call_count, 8)
+            export.assert_called_once()
+            _, _, claims = queue.transaction(handoff.inventory)
+            self.assertEqual(claims[0]["state"], "completed")
+            self.assertEqual(claims[0]["video_seconds"], 14500)
+            self.assertEqual(set(claims[0]["narration_seconds"].values()), {1800})
+
+
+if __name__ == "__main__":
+    unittest.main()

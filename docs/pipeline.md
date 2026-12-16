@@ -14,6 +14,30 @@ It writes original Hogwarts After Dark stories with local Muse, narrates them wi
 
 The run folder under `outputs/pipeline/production-*/` contains `final.mp4`, `thumbnail.jpg`, `manifest.json`, and `report.json`. The report includes the YouTube URL after a successful upload. Add `--no-publish` to produce the package locally, `--check` to verify dependencies and YouTube access, or `--smoke-test` for a short test without an upload. If a run fails, check its manifest and logs, fix the reported issue, and use `--resume RUN_ID` to continue with the saved settings and upload receipt. See [commands and recovery](../README.md#commands-and-recovery) for examples.
 
+## Desktop and laptop Git handoff
+
+Use a separate **private** Git repository, empty or initialized with a `main` branch. Both machines need push access. Set `VIDEO_HANDOFF_REPO` to that repository’s Git URL in each PowerShell session. Install Muse and Krea on the desktop. On the laptop, set up the production and Qwen environments, Bookkeeper voice, intro, background loop, and music. Set up [YouTube authorization](#upload-to-youtube) on the laptop for publishing.
+
+```powershell
+# Desktop
+$env:VIDEO_HANDOFF_ROLE = 'refill'
+.venv\Scripts\python.exe run_pipeline.py
+
+# Laptop
+$env:VIDEO_HANDOFF_ROLE = 'worker'
+.venv\Scripts\python.exe run_pipeline.py
+
+# Either machine
+.venv\Scripts\python.exe run_pipeline.py --handoff status
+```
+
+To make the bare command default to a role for this checkout, run `git config --local video.handoffrepo QUEUE_URL` and `git config --local video.handoffrole refill` on the desktop. Use `worker` on the laptop. Environment variables take precedence over these settings, and `--handoff refill`, `--handoff worker`, and `--handoff standalone` override the role for one invocation. Existing commands with `--resume`, `--check`, `--smoke-test`, or `--duration-minutes` still operate on the standalone pipeline. Keep a stable laptop hostname or set `VIDEO_HANDOFF_WORKER` to a unique name so the same laptop can recover its claim.
+
+- The desktop checks Git and refills `harry-potter/stories/` to 32 available drafts. It also stocks up to four completed thumbnails. Each story is written for roughly 30 minutes, and each ready draft is pushed as soon as it passes review.
+- The laptop takes the oldest eight drafts and the oldest thumbnail. One Git commit adds a receipt under `harry-potter/claims/` and removes those inputs from the active queue. Git history retains the claimed inputs for recovery. Other story types can have their own queue folders when their production settings are added.
+- The laptop uses batch size 1 and CPU audio decoding for Bookkeeper. It assembles exactly eight stories, so the final duration follows the measured narration. After the public upload is verified, the receipt records the video URL and narration durations. Use `--no-publish` for a local render that still consumes the eight drafts.
+- If the laptop stops mid-run, rerun the worker with the same identity and the original publication mode. It resumes the same claim using `outputs/pipeline/handoff-*/` and its saved narration and upload receipt. Retain that local folder until the claim is complete. Raw audio, video, models, and OAuth credentials stay on the machine that uses them.
+
 ## Scripted branded production
 
 `video_pipeline.py branded` selects a theme, thumbnail hook, title, and spoken intro before drafting. It takes eight configured 30-minute briefs through the existing Codex writer, Bookkeeper narration, franchise background, collection renderer, and eight-hour music extension. It writes the package locally unless you pass `--upload-visibility`. Upload uses the configured Sleepy Story Keeper YouTube OAuth channel and requires existing non-interactive authorization.
