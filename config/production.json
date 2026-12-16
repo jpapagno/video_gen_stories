@@ -1,5 +1,6 @@
 {
   "duration_minutes": 240,
+  "sleep_music_range_minutes": [120, 240],
   "story_count": 8,
   "words_per_minute": 160,
   "duration_tolerance": 0.05,

@@ -12,7 +12,7 @@ After the one-time setup below, run this command from the repository root in Pow
 .venv\Scripts\python.exe run_pipeline.py
 ```
 
-The command drafts and narrates the stories, generates the thumbnail, renders and validates a roughly four-hour video with the channel’s intro, campfire loop and music, then uploads it publicly to Sleepy Story Keeper. Routine production uses local model inference and requires zero Codex sessions, ChatGPT interactions, or cloud LLM requests.
+The command drafts and narrates roughly four hours of stories, generates the thumbnail, and renders the collection with the channel’s intro and campfire loop. It adds two to four hours of music alone and picks a random whole-minute end time within that range before uploading publicly to Sleepy Story Keeper. Routine production uses local model inference and requires zero Codex sessions, ChatGPT interactions, or cloud LLM requests.
 
 For a desktop and laptop setup, [use the private Git handoff](docs/pipeline.md#desktop-and-laptop-git-handoff). The desktop keeps 32 Harry Potter drafts queued, and the laptop keeps claiming batches of eight to narrate, assemble, and publish. Press **Ctrl+C** to pause and run the same command to resume.
 

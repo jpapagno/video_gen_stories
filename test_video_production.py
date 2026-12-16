@@ -104,18 +104,22 @@ class VideoProductionTest(unittest.TestCase):
             core = folder / "intro.mp4"
             background = folder / "campfire.mp4"
             voice = folder / "voice.wav"
+            music = folder / "music.wav"
             ffmpeg = imageio_ffmpeg.get_ffmpeg_exe()
             subprocess.run([ffmpeg, "-v", "error", "-f", "lavfi", "-i", "color=s=320x180:r=24",
                             "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-t", "4",
                             "-c:v", "libx264", "-c:a", "aac", str(core)], check=True)
             subprocess.run([ffmpeg, "-v", "error", "-i", str(core), "-an", "-c:v", "copy", str(background)],
                            check=True)
+            subprocess.run([ffmpeg, "-v", "error", "-f", "lavfi", "-i", "sine=sample_rate=48000",
+                            "-t", "2", str(music)], check=True)
             with wave.open(str(voice), "wb") as audio:
                 audio.setparams((1, 2, 48000, 0, "NONE", "not compressed"))
                 audio.writeframes(b"\0" * 2 * 48000 * 2)
             config = {
                 "resumable": True, "core_intro": str(core), "welcome": str(voice),
-                "music": str(voice), "background_video": str(background),
+                "music": str(music), "background_video": str(background),
+                "sleep_music_seed": 1, "sleep_music_range_minutes": [1, 3],
                 "stories": [{"title": "First", "run_id": "story-01", "audio": str(voice)},
                             {"title": "Second", "run_id": "story-02", "audio": str(voice)}],
             }
@@ -134,8 +138,14 @@ class VideoProductionTest(unittest.TestCase):
                 timestamps = [part.stat().st_mtime_ns for part in parts]
                 output = collection.render(config, folder)
             self.assertEqual([part.stat().st_mtime_ns for part in parts], timestamps)
-            self.assertAlmostEqual(video_info(output)["duration"], 20, delta=.25)
+            self.assertAlmostEqual(video_info(output)["duration"], 120, delta=.25)
             self.assertEqual(video_info(output)["audio_codec"], "aac")
+            manifest = run_pipeline.read_json(folder / "final.json")
+            self.assertEqual(manifest["chapters"][-1], {"title": "Sleep music", "start_seconds": 20})
+            self.assertEqual(manifest["sleep_music_seconds"], 100)
+            tail_audio = subprocess.check_output([ffmpeg, "-v", "error", "-ss", "100", "-i", str(output),
+                                                  "-t", "1", "-map", "0:a:0", "-f", "s16le", "-"])
+            self.assertTrue(any(tail_audio))
 
     def test_prepared_video_reuses_render_and_upload_after_thumbnail_failure(self):
         with TemporaryDirectory() as directory:

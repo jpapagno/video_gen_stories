@@ -3,6 +3,7 @@ import argparse
 import json
 import math
 from pathlib import Path
+from random import Random
 import subprocess
 import wave
 
@@ -142,6 +143,17 @@ def render(config, folder, *, preview=False, log=None):
         start = end
 
     total = start
+    sleep_music = {}
+    if not preview and "sleep_music_seed" in config:
+        if not background:
+            raise ValueError("A randomized sleep music ending needs a looping background")
+        minimum, maximum = config["sleep_music_range_minutes"]
+        earliest = math.ceil(start / 60) + minimum
+        latest = math.floor(start / 60) + maximum
+        total = Random(config["sleep_music_seed"]).randint(earliest, latest) * 60
+        chapters.append({"title": "Sleep music", "start_seconds": start})
+        sleep_music = {"sleep_music_start_seconds": start, "sleep_music_seconds": total - start,
+                       "target_duration_seconds": total}
     if background:
         frames = round(total * FPS) - round(picture_fade_at * FPS)
         video_filters.extend([
@@ -160,7 +172,7 @@ def render(config, folder, *, preview=False, log=None):
         f"[2:a]{STEREO},atrim=duration={music_seconds},asetpts=PTS-STARTPTS,"
         f"volume=-21dB,afade=d=2,afade=t=out:st={max(0, music_seconds - 2)}:d=2,"
         f"adelay={round(WELCOME_START * 1000)}:all=1[bed]",
-        "[spoken][bed]amix=inputs=2:duration=first:normalize=0,"
+        f"[spoken][bed]amix=inputs=2:duration={'longest' if sleep_music else 'first'}:normalize=0,"
         "alimiter=limit=0.99:level=0:latency=1[audio]",
     ])
     render_seconds = min(total, chapters[1]["start_seconds"] + 30) if preview else total
@@ -182,6 +194,7 @@ def render(config, folder, *, preview=False, log=None):
         "welcome_fade_seconds": WELCOME_FADE, "picture_fade_start_seconds": picture_fade_at,
         "picture_fade_end_seconds": opening_seconds,
         "welcome_end_seconds": welcome_end, "welcome_tail_seconds": chapters[1]["start_seconds"] - welcome_end,
+        **sleep_music,
         **({"background_video": Path(background).name} if background else {}),
         "video": info, "music": Path(music).name, "chapters": chapters, "episode_runs": [story["run_id"] for story in stories],
     })

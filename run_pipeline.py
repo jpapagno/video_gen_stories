@@ -349,6 +349,9 @@ def assemble(folder, report, config):
         }
         if config.get("fixed_story_count"):
             settings["resumable"] = True
+        if "sleep_music_seed" in config:
+            settings.update(sleep_music_seed=config["sleep_music_seed"],
+                            sleep_music_range_minutes=config["sleep_music_range_minutes"])
         write_json(folder / "assembly.json", settings)
         log = folder / "assembly.log"
         if settings.get("resumable"):
@@ -365,7 +368,7 @@ def validate_export(folder, report, config, manifest):
     info = video_info(output)
     duration = info["duration"]
     if not config.get("fixed_story_count"):
-        verify_duration(duration, config)
+        verify_duration(manifest.get("sleep_music_start_seconds", duration), config)
     if (not info["audio_codec"] or tuple(info["size"]) != (1920, 1080)
             or abs(duration - manifest["duration_seconds"]) > 0.3):
         raise ValueError("Encoded video or audio differs from the verified assembly")
@@ -375,6 +378,11 @@ def validate_export(folder, report, config, manifest):
                      "-f", "null", "-"], folder / "validation.log", timeout=60)
     youtube.upload_files(folder)
     report["final_video_seconds"] = duration
+    if "sleep_music_seconds" in manifest:
+        report["sleep_music_seconds"] = manifest["sleep_music_seconds"]
+        report["target_duration_seconds"] = manifest["target_duration_seconds"]
+        print(f"Sleep music: {elapsed_text(report['sleep_music_seconds'])}. "
+              f"Video runtime: {elapsed_text(duration)}.", flush=True)
     write_json(folder / "status.json", {"state": "complete", "video": "final.mp4", "title": "title.txt",
                "thumbnail": "thumbnail.jpg", "description": "final-description.txt", "duration_seconds": duration})
 
@@ -537,6 +545,12 @@ def refill_handoff(queue, config, *, announce_full=True):
         pending.unlink()
 
 
+def new_video_config(config):
+    if config.get("sleep_music_range_minutes") and not config.get("smoke"):
+        return {**config, "sleep_music_seed": secrets.randbits(64)}
+    return config
+
+
 def render_handoff(queue, config, worker):
     if not queue.transaction(lambda checkout: handoff.batch_available(checkout, worker)):
         return False
@@ -554,7 +568,7 @@ def render_handoff(queue, config, worker):
     print(folder, flush=True)
     config_path = folder / "production-config.json"
     if not config_path.exists():
-        write_json(config_path, {**config, "publish": batch["publish"]})
+        write_json(config_path, new_video_config({**config, "publish": batch["publish"]}))
     config = read_json(config_path)
     report_path = folder / "report.json"
     if report_path.is_file():
@@ -563,6 +577,8 @@ def render_handoff(queue, config, worker):
         report = run_handoff_batch(queue, batch, folder, config)
     result = {"video_seconds": report["final_video_seconds"], "publication": report["publication"],
               "narration_seconds": {item["queue_id"]: item["seconds"] for item in report["stories"]}}
+    if "sleep_music_seconds" in report:
+        result["sleep_music_seconds"] = report["sleep_music_seconds"]
     queue.transaction(lambda checkout: handoff.complete_batch(checkout, batch, result, utc_now()),
                       f"Complete Harry Potter batch {batch['id']}")
     print(report["publication"].get("url", report_path), flush=True)
@@ -748,6 +764,7 @@ def main():
                 suffix = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
                 folder = RUNS / f"{PREFIX}{suffix}-{secrets.token_hex(3)}"
                 folder.mkdir()
+                config = new_video_config(config)
                 write_json(folder / "production-config.json", config)
                 stage_names = ["preflight", "thumbnail", "welcome", "stories_and_narration", "render",
                                "metadata_and_validation"]

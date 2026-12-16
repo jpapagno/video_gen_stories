@@ -10,7 +10,7 @@ After [production setup](../README.md#one-time-setup), run this command in Power
 .venv\Scripts\python.exe run_pipeline.py
 ```
 
-It writes original Hogwarts After Dark stories with local Muse, narrates them with Qwen, generates a thumbnail with local Krea, renders and validates a roughly four-hour video, and uploads it publicly to Sleepy Story Keeper. The run completes after YouTube accepts the video and thumbnail and confirms the metadata. The report captures YouTube’s current processing status, and processing continues independently.
+It writes roughly four hours of original Hogwarts After Dark stories with local Muse, narrates them with Qwen, and generates a thumbnail with local Krea. After the last story, music and the campfire loop continue for two to four more hours. Each run chooses a random whole-minute end time within that range and keeps that choice on resume. The run completes after YouTube accepts the public video and its thumbnail and confirms the metadata. The report captures YouTube’s current processing status, and processing continues independently.
 
 The run folder under `outputs/pipeline/production-*/` contains `final.mp4`, `thumbnail.jpg`, `manifest.json`, and `report.json`. The report includes the YouTube URL after a successful upload. Add `--no-publish` to produce the package locally, `--check` to verify dependencies and YouTube access, or `--smoke-test` for a short test without an upload. If a run fails, check its manifest and logs, fix the reported issue, and use `--resume RUN_ID` to continue with the saved settings and upload receipt. See [commands and recovery](../README.md#commands-and-recovery) for examples.
 
@@ -37,7 +37,7 @@ Both roles check Git on startup and keep running until you press **Ctrl+C**. The
 
 - The desktop checks Git and refills `harry-potter/stories/` to 32 available drafts. It also stocks up to four completed thumbnails. Each story is written for roughly 30 minutes, and each ready draft is pushed as soon as it passes review.
 - The laptop takes the oldest eight drafts and the oldest thumbnail. One Git commit adds a receipt under `harry-potter/claims/` and removes those inputs from the active queue. Git history retains the claimed inputs for recovery. Other story types can have their own queue folders when their production settings are added.
-- The laptop uses batch size 1 and CPU audio decoding for Bookkeeper. It assembles exactly eight stories, so the final duration follows the measured narration. After the public upload is verified, the receipt records the video URL and narration durations. Use `--no-publish` for a local render that still consumes the eight drafts.
+- The laptop uses batch size 1 and CPU audio decoding for Bookkeeper. It assembles exactly eight stories and adds the same randomized music-only ending after the measured narration. After the public upload is verified, the receipt records the video URL, narration durations, and music-only duration. Use `--no-publish` for a local render that still consumes the eight drafts.
 - Press **Ctrl+C** once to pause. On restart, the desktop reuses completed story scenes and artwork. The laptop resumes its existing claim with the same worker identity and publication mode. It reuses completed narration chunks, finished assembly components, and the resumable YouTube upload receipt from `outputs/pipeline/handoff-*/`. Keep those local folders until work completes. Raw audio, video, models, and OAuth credentials stay on the machine that uses them.
 
 ## Scripted branded production
