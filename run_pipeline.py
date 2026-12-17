@@ -454,7 +454,7 @@ def publication_preflight(folder, report, config):
             print(report["youtube_preflight"], flush=True)
 
 
-def render_welcome(folder, config, first_story, *, story_count, **voice_options):
+def render_welcome(folder, config, first_story, *, story_count):
     category = folder / "category"
     if not category.exists():
         temp = folder / "category.partial"
@@ -475,7 +475,7 @@ def render_welcome(folder, config, first_story, *, story_count, **voice_options)
                     artifact.replace(artifact.with_suffix(f".previous{artifact.suffix}"))
             write(welcome, script)
     intro = create_voice(welcome, audio, profile_file=category / "voice.json",
-                         paragraph_pause=1.25, timeout=900, **voice_options)
+                         paragraph_pause=1.25, timeout=900)
     validate_narration(audio)
     return max(video_info(CORE)["duration"], OPENING_HOLD + PICTURE_FADE,
                WELCOME_START + intro + WELCOME_TAIL)
@@ -611,10 +611,9 @@ def run_handoff_batch(queue, batch, folder, config):
         publication_preflight(folder, report, config)
         with stage(folder, report, "thumbnail"):
             validate_thumbnail(folder / "thumbnail.jpg")
-        voice_options = {"batch_size": 1, "decoder_device": "cpu"}
         with stage(folder, report, "welcome"):
             first_story = read_json(folder / "input-01.json")
-            render_welcome(folder, config, first_story, story_count=len(batch["stories"]), **voice_options)
+            render_welcome(folder, config, first_story, story_count=len(batch["stories"]))
         with stage(folder, report, "narration"):
             completed = {item["queue_id"]: item for item in report["stories"]}
             for index, story_id in enumerate(batch["stories"], 1):
@@ -628,7 +627,7 @@ def run_handoff_batch(queue, batch, folder, config):
                 transcript = location / "narration.txt"
                 write(transcript, draft.pop("narration"))
                 duration = create_voice(transcript, audio, profile_file=folder / "category/voice.json",
-                                        timeout=7200, **voice_options)
+                                        timeout=7200)
                 validate_narration(audio)
                 completed[story_id] = {**draft, "run_id": location.name, "queue_id": story_id,
                                        "audio": str(audio), "seconds": duration, "category": "wizard"}

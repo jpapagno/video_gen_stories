@@ -103,13 +103,7 @@ def recover_capped_chunk(text, synthesize, sample_cap, *, depth=0):
     return recovered
 
 
-def render_chunks(cache, recipe, batch_size, decoder_device, inference_device="cuda"):
-    parts = recipe["chunks"]
-    paths = [cache / f"{number:04d}.wav" for number in range(1, len(parts) + 1)]
-    if all(path.is_file() for path in paths):
-        return
-    import numpy as np
-    import soundfile as sf
+def load_model(recipe, inference_device):
     import torch
     from qwen_tts import Qwen3TTSModel
 
@@ -117,14 +111,69 @@ def render_chunks(cache, recipe, batch_size, decoder_device, inference_device="c
         raise RuntimeError("CUDA is unavailable in this Python environment; use .venv-qwen")
     torch.set_num_threads(4)
     model_device = "cuda:0" if inference_device == "cuda" else "cpu"
+    return Qwen3TTSModel.from_pretrained(str(ROOT / recipe["model"]), device_map=model_device,
+        dtype=torch.float16 if inference_device == "cuda" else torch.float32,
+        attn_implementation="sdpa", local_files_only=True)
+
+
+def set_decoder_device(model, decoder_device):
+    import torch
+
+    decoder = model.model.speech_tokenizer
+    device = torch.device("cuda:0" if decoder_device == "cuda" else "cpu")
+    decoder.model.to(device=device, dtype=torch.float32)
+    decoder.device = device
+    return decoder
+
+
+def generate_waveforms(generate, conditioning, recipe, texts):
+    import numpy as np
+    import torch
+
+    torch.manual_seed(recipe["seed"])
+    with torch.inference_mode():
+        wavs, rate = generate(
+            text=texts[0] if len(texts) == 1 else texts, **conditioning, non_streaming_mode=True,
+            max_new_tokens=recipe["max_new_tokens"], do_sample=True,
+            top_p=recipe["top_p"], temperature=recipe["temperature"])
+    if len(wavs) != len(texts) or rate != 24000:
+        raise RuntimeError("Qwen returned an unexpected number of chunks or audio sample rate")
+    result = [np.asarray(wav, dtype=np.float32) for wav in wavs]
+    if any(samples.ndim != 1 or not samples.size or not np.isfinite(samples).all() for samples in result):
+        raise ValueError("Qwen returned invalid audio samples")
+    return result
+
+
+def write_chunk(path, samples):
+    import numpy as np
+    import soundfile as sf
+
+    peak = float(np.max(np.abs(samples)))
+    if peak > .95:
+        samples = samples * (.95 / peak)
+    temp = path.with_suffix(".partial.wav")
+    sf.write(temp, samples, 24000, subtype="PCM_16")
+    temp.replace(path)
+
+
+def matches_reference(reference, candidate):
+    # Compare sample bytes, including signs of zero, before reusing a graph with the same recipe.
+    return all(left.tobytes() == right.tobytes() for left, right in zip(reference, candidate, strict=True))
+
+
+def render_chunks(cache, recipe, batch_size, decoder_device, inference_device="cuda"):
+    from .predictor import install_predictor, supported
+
+    parts = recipe["chunks"]
+    paths = [cache / f"{number:04d}.wav" for number in range(1, len(parts) + 1)]
+    if all(path.is_file() for path in paths):
+        return
+    import numpy as np
+    import torch
+
     try:
-        model = Qwen3TTSModel.from_pretrained(str(ROOT / recipe["model"]), device_map=model_device,
-            dtype=torch.float16 if inference_device == "cuda" else torch.float32,
-            attn_implementation="sdpa", local_files_only=True)
-        decoder = model.model.speech_tokenizer
-        device = torch.device("cuda:0" if decoder_device == "cuda" else "cpu")
-        decoder.model.to(device=device, dtype=torch.float32)
-        decoder.device = device
+        model = load_model(recipe, inference_device)
+        decoder = set_decoder_device(model, decoder_device)
         if inference_device == "cuda":
             torch.cuda.empty_cache()
         profile = recipe["profile"]
@@ -137,19 +186,39 @@ def render_chunks(cache, recipe, batch_size, decoder_device, inference_device="c
             generate = model.generate_voice_clone
             conditioning = {"voice_clone_prompt": clone_prompt(model, profile, recipe["model_fingerprint"]),
                             "language": "English"}
+        bookkeeper = load_profile("fine_tuned_bookkeeper_v1") if custom_voice else {}
+        verify_graph = (custom_voice and profile == bookkeeper and batch_size == 1
+                        and inference_device == decoder_device == "cuda" and supported())
+        original_predictor = None
+        predictor = model.model.talker.code_predictor if verify_graph else None
+
         def synthesize(texts):
-            torch.manual_seed(recipe["seed"])
-            with torch.inference_mode():
-                wavs, rate = generate(
-                    text=texts[0] if len(texts) == 1 else texts, **conditioning, non_streaming_mode=True,
-                    max_new_tokens=recipe["max_new_tokens"], do_sample=True,
-                    top_p=recipe["top_p"], temperature=recipe["temperature"])
-            if len(wavs) != len(texts) or rate != 24000:
-                raise RuntimeError("Qwen returned an unexpected number of chunks or audio sample rate")
-            result = [np.asarray(wav, dtype=np.float32) for wav in wavs]
-            if any(samples.ndim != 1 or not samples.size or not np.isfinite(samples).all() for samples in result):
-                raise ValueError("Qwen returned invalid audio samples")
-            return result
+            nonlocal verify_graph, original_predictor
+            if verify_graph:
+                verify_graph = False
+                reference = generate_waveforms(generate, conditioning, recipe, texts)
+                original_predictor = predictor.generate
+                try:
+                    install_predictor(model, "graph")
+                    candidate = generate_waveforms(generate, conditioning, recipe, texts)
+                    if not matches_reference(reference, candidate):
+                        raise ValueError("first-chunk samples differed from stock")
+                except (RuntimeError, ValueError) as error:
+                    predictor.generate = original_predictor
+                    original_predictor = None
+                    print(f"Using stock Qwen predictor: {error}", flush=True)
+                else:
+                    print("CUDA-graph predictor matched the stock first chunk exactly", flush=True)
+                return reference
+            try:
+                return generate_waveforms(generate, conditioning, recipe, texts)
+            except (RuntimeError, ValueError) as error:
+                if original_predictor is None:
+                    raise
+                predictor.generate = original_predictor
+                original_predictor = None
+                print(f"Retrying this chunk with the stock Qwen predictor: {error}", flush=True)
+                return generate_waveforms(generate, conditioning, recipe, texts)
 
         sample_cap = (recipe["max_new_tokens"] - 1) * samples_per_token if custom_voice else 180 * 24000
         for start in range(0, len(parts), batch_size):
@@ -170,17 +239,48 @@ def render_chunks(cache, recipe, batch_size, decoder_device, inference_device="c
                     except RuntimeError as error:
                         raise RuntimeError(f"Chunk {number} could not be recovered: {error}") from error
                     samples = np.concatenate(segments)
-                peak = float(np.max(np.abs(samples)))
-                if peak > .95:
-                    samples *= .95 / peak
-                temp = path.with_suffix(".partial.wav")
-                sf.write(temp, samples, 24000, subtype="PCM_16")
-                temp.replace(path)
+                write_chunk(path, samples)
     except torch.cuda.OutOfMemoryError as error:
         raise RuntimeError(
             "GPU memory exhausted. Free GPU memory and retry to resume, or use "
             "--batch-size 1 --decoder-device cpu for a separate low-memory render."
         ) from error
+
+
+def assemble_audio(cache, output, profile, count, paragraph_ends=(), paragraph_pause=None):
+    import numpy as np
+    import soundfile as sf
+
+    sentence_pauses = "sentence_pauses" in profile.get("finish", {})
+    if sentence_pauses:
+        subprocess.run([str(CPU_PYTHON), "-m", "voice.pauses", str(cache.resolve())], cwd=ROOT, check=True)
+    temp = output.with_suffix(".partial.wav")
+    rate = sf.info(cache / "0001.wav").samplerate
+    with sf.SoundFile(temp, "w", samplerate=rate, channels=1, subtype="PCM_16", format="WAV") as sink:
+        for number in range(1, count + 1):
+            source = cache / f"{number:04d}.wav"
+            paced = cache / f"{number:04d}-paced.wav"
+            if sentence_pauses and paced.exists():
+                source = paced
+            samples, chunk_rate = sf.read(source, dtype="float32")
+            if chunk_rate != rate or samples.ndim != 1:
+                raise ValueError("Inconsistent chunk audio")
+            sink.write(samples)
+            if number < count:
+                pause = paragraph_pause if number in paragraph_ends else .6
+                sink.write(np.zeros(round(pause * rate), dtype=np.float32))
+    if "finish" in profile:
+        finished = output.with_suffix(".finished.partial.wav")
+        try:
+            finish_audio(temp, finished, profile["finish"], rate)
+            if sf.info(finished).frames == 0:
+                raise ValueError("Voice finishing produced empty audio")
+            finished.replace(output)
+        finally:
+            temp.unlink(missing_ok=True)
+            finished.unlink(missing_ok=True)
+    else:
+        temp.replace(output)
 
 
 def main():
@@ -225,7 +325,6 @@ def main():
     print(f"Voice profile: {profile_name} ({profile['display_name']}); {engine_label}", flush=True)
     if args.plan_only:
         return
-    import numpy as np
     import soundfile as sf
 
     fingerprint = model_fingerprint(profile)
@@ -265,36 +364,7 @@ def main():
     (cache / "recipe.json").write_text(json.dumps(recipe, indent=2), encoding="utf-8")
     (cache / "spoken-text.txt").write_text("\n\n".join(parts) + "\n", encoding="utf-8")
     render_chunks(cache, recipe, batch_size, decoder_device, args.inference_device)
-    sentence_pauses = "sentence_pauses" in profile.get("finish", {})
-    if sentence_pauses:
-        subprocess.run([str(CPU_PYTHON), "-m", "voice.pauses", str(cache.resolve())], cwd=ROOT, check=True)
-    temp = args.out.with_suffix(".partial.wav")
-    rate = sf.info(cache / "0001.wav").samplerate
-    with sf.SoundFile(temp, "w", samplerate=rate, channels=1, subtype="PCM_16", format="WAV") as sink:
-        for number in range(1, len(parts) + 1):
-            source = cache / f"{number:04d}.wav"
-            paced = cache / f"{number:04d}-paced.wav"
-            if sentence_pauses and paced.exists():
-                source = paced
-            samples, chunk_rate = sf.read(source, dtype="float32")
-            if chunk_rate != rate or samples.ndim != 1:
-                raise ValueError("Inconsistent chunk audio")
-            sink.write(samples)
-            if number < len(parts):
-                pause = args.paragraph_pause if number in paragraph_ends else .6
-                sink.write(np.zeros(round(pause * rate), dtype=np.float32))
-    if "finish" in profile:
-        finished = args.out.with_suffix(".finished.partial.wav")
-        try:
-            finish_audio(temp, finished, profile["finish"], rate)
-            if sf.info(finished).frames == 0:
-                raise ValueError("Voice finishing produced empty audio")
-            finished.replace(args.out)
-        finally:
-            temp.unlink(missing_ok=True)
-            finished.unlink(missing_ok=True)
-    else:
-        temp.replace(args.out)
+    assemble_audio(cache, args.out, profile, len(parts), paragraph_ends, args.paragraph_pause)
     args.out.with_suffix(".json").write_text(json.dumps({"status": "complete", "recipe": recipe,
         "audio_seconds": sf.info(args.out).duration, "chunk_cache": str(cache)}, indent=2), encoding="utf-8")
     print(f"Saved {args.out.resolve()} ({sf.info(args.out).duration / 60:.1f} minutes)", flush=True)

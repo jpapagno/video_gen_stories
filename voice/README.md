@@ -58,7 +58,21 @@ Text preparation belongs to `story_creator`; pass its fixed story. Narration doe
 
 `narrate.py` calls Qwen's `generate_voice_clone` for fixed references and `generate_custom_voice` for fine-tuned checkpoints. Fixed-reference profiles default to 90-word chunks and batch size two. Fine-tuned profiles made by this workflow use 60-word chunks and batch size one. CUDA decodes the speech tokens by default. Chunks are joined with 0.6-second gaps. If a chunk hits the token cap, narration retries that chunk in shorter segments with the same voice settings and keeps previously cached audio.
 
-The `fixed-speaker-v2` recipe includes the batch size and decoder device, along with the model fingerprint, reference, text, and sampling settings. A batch with missing audio is regenerated in its original order, and completed chunk files are reused. The default command also resumes an existing serial CPU-decoder cache if no optimized cache exists. Both `voice narrate` and `create_voice.py` accept `--batch-size 1 --decoder-device cpu` to use the original recipe explicitly or reduce GPU memory use. Use a new filename for a different take when final audio already exists. The final JSON receipt records the exact recipe and chunk cache.
+The `fixed-speaker-v2` recipe includes the batch size and decoder device, along with the model fingerprint, reference, text, and sampling settings. A batch with missing audio is regenerated in its original order, and completed chunk files are reused. The default command also resumes an existing serial CPU-decoder cache if no GPU cache exists. Both `voice narrate` and `create_voice.py` accept `--batch-size 1 --decoder-device cpu` to use the original recipe explicitly or reduce GPU memory use. Use a new filename for a different take when final audio already exists. The final JSON receipt records the exact recipe and chunk cache.
+
+For batch-one Bookkeeper runs with CUDA inference and CUDA audio decoding, the shared renderer checks the CUDA-graph predictor against stock Qwen on the first uncached passage in each narration process. It reuses the stock samples for that passage and enables graph replay for the rest when the samples match exactly. Unsupported stacks, failed graph execution, or a mismatch use the stock predictor. Desktop, laptop and standalone production call this same renderer.
+
+### Benchmark inference
+
+Pause a production voice worker on the same machine before benchmarking. The benchmark uses the existing GPU lock and saves a new local folder under `outputs/pipeline/voice-benchmarks/` with timings, GPU memory, output hashes and finished comparison WAVs.
+
+```powershell
+.venv-qwen\Scripts\python.exe -m voice.benchmark --suite desktop
+```
+
+The default `core` suite covers stock GPU decoding, stock CPU decoding, the fixed predictor loop and CUDA graphs. The `desktop` suite adds batching, CPU thread count, cuDNN attention priority, TF32 and static-cache experiments. Each mode uses the same bundled original passages and voice profile. The [initial desktop benchmark](../artifacts/narration-decoder-benchmark.md) used production passages.
+
+Add `--limit 2` to reproduce the [two-passage desktop comparison](../artifacts/narration-decoder-desktop.json). Repeat `--mode` to select comparisons, or supply `--profile` and `--text` to test another saved model and transcript. Stock GPU runs first for codec-token and PCM comparisons. Keep the same passages and profile across machines. Compare each candidate with the stock reference on its own machine. To add another strategy, define its mode in [benchmark.py](benchmark.py) and share model loading, sampling, and output verification with the existing comparisons.
 
 A fixed speaker reference substantially reduces identity drift; it does not guarantee identical accent strength, expression, pronunciation or pace in every passage. Listen to previews and review joins before publication.
 
