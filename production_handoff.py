@@ -14,6 +14,8 @@ BATCH_SIZE = 8
 STOCK = 32
 BRANCH = "refs/heads/main"
 BUCKET = "harry-potter"
+COVERS = "thumbnails-iconic"
+LEGACY_COVERS = "thumbnails"
 
 
 def git(folder, *args, check=True):
@@ -90,7 +92,7 @@ class Queue:
 
 def inventory(checkout):
     stories = [read_json(path) for path in checkout.files("stories")]
-    covers = checkout.files("thumbnails", "*.jpg")
+    covers = checkout.files(COVERS, "*.jpg")
     claims = [claim for _, claim in checkout.claims()]
     return stories, covers, claims
 
@@ -99,7 +101,7 @@ def batch_available(checkout, worker):
     if any(claim["worker"] == worker and claim["state"] == "claimed" for _, claim in checkout.claims()):
         return True
     return (len(checkout.files("stories")) >= BATCH_SIZE
-            and bool(checkout.files("thumbnails", "*.jpg")))
+            and bool(checkout.files(COVERS, "*.jpg")))
 
 
 def enqueue(checkout, item_id, *, draft=None, cover=None):
@@ -110,8 +112,8 @@ def enqueue(checkout, item_id, *, draft=None, cover=None):
             return
         checkout.save("stories", path.name, draft)
     else:
-        path = checkout.path("thumbnails", f"{item_id}.jpg")
-        if (path.exists() or len(checkout.files("thumbnails", "*.jpg")) >= STOCK // BATCH_SIZE
+        path = checkout.path(COVERS, f"{item_id}.jpg")
+        if (path.exists() or len(checkout.files(COVERS, "*.jpg")) >= STOCK // BATCH_SIZE
                 or any(item_id == claim["thumbnail"] for _, claim in checkout.claims())):
             return
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -123,7 +125,7 @@ def claim_batch(checkout, worker, publish, now):
         if claim["worker"] == worker and claim["state"] == "claimed":
             return {**claim, "id": path.stem}
     stories = checkout.files("stories")[:BATCH_SIZE]
-    covers = checkout.files("thumbnails", "*.jpg")
+    covers = checkout.files(COVERS, "*.jpg")
     if len(stories) < BATCH_SIZE or not covers:
         return None
     batch_id = f"handoff-{uuid4().hex}"
@@ -131,7 +133,7 @@ def claim_batch(checkout, worker, publish, now):
              "source": checkout.revision, "stories": [path.stem for path in stories],
              "drafts": [{key: data[key] for key in ("title", "concept")}
                         for data in map(read_json, stories)],
-             "thumbnail": covers[0].stem}
+             "thumbnail": covers[0].stem, "thumbnail_queue": COVERS}
     checkout.save("claims", f"{batch_id}.json", claim)
     for path in [*stories, covers[0]]:
         path.unlink()
@@ -147,7 +149,10 @@ def restore_batch(checkout, batch, folder):
         (f"{BUCKET}/stories/{story_id}.json", folder / f"input-{index:02}.json")
         for index, story_id in enumerate(batch["stories"], 1)
     ]
-    paths.append((f"{BUCKET}/thumbnails/{batch['thumbnail']}.jpg", folder / "thumbnail.jpg"))
+    cover_queue = batch.get("thumbnail_queue", LEGACY_COVERS)
+    if cover_queue not in (COVERS, LEGACY_COVERS):
+        raise ValueError("Invalid thumbnail directory in handoff claim")
+    paths.append((f"{BUCKET}/{cover_queue}/{batch['thumbnail']}.jpg", folder / "thumbnail.jpg"))
     for source, destination in paths:
         if not destination.is_file():
             data = git(checkout.folder, "show", f"{revision}:{source}").stdout

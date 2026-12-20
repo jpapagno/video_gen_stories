@@ -69,6 +69,23 @@ class HandoffTests(unittest.TestCase):
             _, _, claims = first.transaction(handoff.inventory)
             self.assertEqual([claim["worker"] for claim in claims], ["second"])
 
+    def test_legacy_cover_is_reserved_for_existing_claims(self):
+        def stock_legacy_cover(checkout):
+            path = checkout.path(handoff.LEGACY_COVERS, "old.jpg")
+            path.parent.mkdir(parents=True)
+            path.write_bytes(b"old cover")
+
+        with handoff.Queue(self.remote) as queue:
+            queue.transaction(stock_legacy_cover, "Stock an old cover")
+            source = queue.transaction(lambda checkout: checkout.revision)
+            queue.transaction(self.seed, "Stock stories and a new cover")
+            batch = queue.transaction(lambda checkout: handoff.claim_batch(checkout, "laptop", False, "now"),
+                                      "Take a new cover")
+            self.assertEqual(batch["thumbnail_queue"], handoff.COVERS)
+            previous = {"source": source, "stories": [], "thumbnail": "old"}
+            queue.transaction(lambda checkout: handoff.restore_batch(checkout, previous, self.folder))
+            self.assertEqual((self.folder / "thumbnail.jpg").read_bytes(), b"old cover")
+
     def test_worker_retries_shared_completion_without_rendering_again(self):
         def finish(folder, report, config):
             report.update(final_video_seconds=14500, publication={"url": "https://example.test/video"})

@@ -32,7 +32,7 @@ from production_titles import choose_title
 from story_creator.prepare import prepare_text
 from video_assembly.collection import GAP, OPENING_HOLD, PICTURE_FADE, WELCOME_START, WELCOME_TAIL, render
 from video_assembly.media import video_info
-from video_packaging import branding, krea
+from video_packaging import branding, krea, production_thumbnail
 from video_pipeline import save_thumbnail, snapshot
 from voice.speaker import DEFAULT_STORY_PROFILE, load_profile, sha256
 from voice.status import inspect as inspect_narration
@@ -107,7 +107,7 @@ def media_dependencies(config):
 def preflight(config):
     executable, weights = model_files(config)
     media_dependencies(config)
-    for path in (BRAND, branding.AFTER_DARK_LETTERING):
+    for path in (BRAND, branding.AFTER_DARK_LETTERING, production_thumbnail.SCENES):
         if not path.is_file():
             raise FileNotFoundError(f"Required local dependency is missing: {path}")
     krea.installation()
@@ -287,30 +287,13 @@ def thumbnail(folder, report, config):
     output = folder / "thumbnail.jpg"
     settings_path = folder / "thumbnail-settings.json"
     if not source.exists():
-        failures = []
-        for offset in range(3):
-            seed = report["seed"] + offset
-            prompt_path = folder / "thumbnail-prompt.txt"
-            write(prompt_path, branding.after_dark_prompt(brand, seed))
-            candidate = folder / f"thumbnail-candidate-{offset}.png"
-            try:
-                if not candidate.exists():
-                    run_command(krea.command(prompt_path, candidate, seed=seed),
-                                folder / "thumbnail.log", timeout=900)
-                check_castle_art(candidate)
-            except (OSError, ValueError, subprocess.SubprocessError) as error:
-                failures.append(str(error))
-                write(candidate.with_suffix(".rejected.txt"), str(error))
-                continue
-            write_json(settings_path, {"seed": seed, "steps": krea.DEFAULT_STEPS})
-            candidate.replace(source)
-            break
-        else:
-            raise ValueError(f"Three Krea candidates failed. See thumbnail.log. Last failure: {failures[-1]}")
-    art_checks = check_castle_art(source)
-    settings = read_json(settings_path) if settings_path.exists() else {
-        "seed": report["seed"], "steps": krea.DEFAULT_STEPS,
-    }
+        settings = production_thumbnail.generate_artwork(folder, RUNS, report["seed"])
+    else:
+        settings = read_json(settings_path) if settings_path.exists() else {
+            "seed": report["seed"], "steps": krea.DEFAULT_STEPS,
+        }
+        if "scene" not in settings:
+            settings.update(check_castle_art(source))
     if not output.exists():
         preview = folder / "thumbnail-preview.png"
         overlay = branding.thumbnail(source, preview, brand, design["hook"], config["theme"],
@@ -324,7 +307,7 @@ def thumbnail(folder, report, config):
     if report.get("thumbnail", {}).get("sha256", checksum) != checksum:
         raise ValueError("The saved production thumbnail changed on disk")
     report["thumbnail"] = {"model": krea.MODEL, "local": True, "size": [1280, 720],
-                           "sha256": checksum, "file": output.name, **settings, **art_checks}
+                           "sha256": checksum, "file": output.name, **settings}
 
 
 def validate_thumbnail(path):
@@ -526,7 +509,7 @@ def refill_handoff(queue, config, *, announce_full=True):
         print(f"Git queue: {len(stories)}/{handoff.STOCK} stories, {len(covers)} thumbnails", flush=True)
         announce_full = True
 
-        pending = workspace / f"pending-{kind}.json"
+        pending = workspace / ("pending-iconic-thumbnail.json" if kind == "thumbnail" else "pending-story.json")
         if not pending.exists():
             item_id = f"{datetime.now(timezone.utc):%Y%m%d-%H%M%S-%f}-{uuid4().hex[:8]}"
             recent_claims = sorted(claims, key=lambda claim: claim["claimed_at"])[-4:]
