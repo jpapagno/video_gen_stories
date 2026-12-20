@@ -122,15 +122,6 @@ def upload_session_status(session, url, total, expected=(200, 201, 308)):
     )
 
 
-def check_upload_access(session):
-    total = 1024
-    url = start_upload_session(session, total, {
-        "snippet": {"title": "Sleepy Story Keeper preflight", "categoryId": "24"},
-        "status": {"privacyStatus": "private", "selfDeclaredMadeForKids": False},
-    })
-    upload_session_status(session, url, total, expected=(308,))
-
-
 def transfer(session, video, total, state, receipt, metadata):
     if "session" not in state:
         state["session"] = start_upload_session(session, total, metadata)

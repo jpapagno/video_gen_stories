@@ -28,6 +28,7 @@ from pipeline_music import MUSIC_TRACK
 import production_handoff as handoff
 from production_model import inference, model_files
 from production_story import story
+from production_titles import choose_title
 from story_creator.prepare import prepare_text
 from video_assembly.collection import GAP, OPENING_HOLD, PICTURE_FADE, WELCOME_START, WELCOME_TAIL, render
 from video_assembly.media import video_info
@@ -140,8 +141,7 @@ def check_youtube_publication(receipt=None):
             return "Expected channel verified; will verify the saved video"
         if saved.get("session"):
             return "Expected channel verified; will resume the saved upload session"
-        youtube.check_upload_access(session)
-    return "Expected channel and resumable upload verified"
+    return "Expected channel verified"
 
 
 @contextmanager
@@ -173,6 +173,7 @@ def narration_progress(audio, log, started):
 def collect_stories(folder, report, config):
     target = config["duration_minutes"] * 60
     target_count = max(1, round(config["story_count"] * target / (4 * 3600)))
+    minimum_count = config.get("minimum_story_count", 1)
     smoke = config["smoke"]
     stories = report["stories"]
     progress_path = folder / "stories-and-narration.log"
@@ -196,7 +197,8 @@ def collect_stories(folder, report, config):
             opening = render_welcome(folder, config, stories[0], story_count=1 if smoke else target_count)
     for index in range(len(stories) + 1, target_count + 7):
         elapsed = sum(item["seconds"] for item in stories) + opening + max(0, len(stories) - 1) * GAP
-        if stories and (smoke or elapsed >= target * (1 - config["duration_tolerance"])):
+        if (smoke and stories
+                or len(stories) >= minimum_count and elapsed >= target * (1 - config["duration_tolerance"])):
             break
         location = folder / f"story-{index:02}"
         location.mkdir(exist_ok=True)
@@ -486,11 +488,7 @@ def finish_video(folder, report, config):
         manifest = assemble(folder, report, config)
     with stage(folder, report, "metadata_and_validation"):
         first_title = report["stories"][0]["title"]
-        others = len(report["stories"]) - 1
-        suffix = f" + {others} Sleep Stories" if others else " | Sleep Story"
-        prefix = f"{config['theme']} | "
-        available = 100 - len(prefix) - len(suffix)
-        title = prefix + first_title[:available].rstrip() + suffix
+        title = choose_title(folder, report, first_title)
         package = {"title": title, "tags": TAGS,
                    "opening": "Settle in with original, unofficial sleep stories set at Hogwarts after dark.",
                    "synopsis": "Tonight’s stories include " +
@@ -564,6 +562,73 @@ def new_video_config(config):
     if config.get("sleep_music_range_minutes") and not config.get("smoke"):
         return {**config, "sleep_music_seed": secrets.randbits(64)}
     return config
+
+
+def new_production_run(config, *, desktop=False):
+    suffix = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+    folder = RUNS / f"{PREFIX}{suffix}-{secrets.token_hex(3)}"
+    folder.mkdir()
+    config = new_video_config(config)
+    write_json(folder / "production-config.json", config)
+    stage_names = ["preflight", "thumbnail", "welcome", "stories_and_narration", "render",
+                   "metadata_and_validation"]
+    if config["publish"]:
+        stage_names.append("publication")
+    recent = []
+    for old in sorted(RUNS.glob(f"{PREFIX}*/report.json"))[-3:]:
+        recent.extend({key: item[key] for key in ("title", "concept")}
+                      for item in read_json(old)["stories"])
+    report = {"run_id": folder.name, "started_at": utc_now(), "state": "pending",
+              "stages": {name: {"state": "pending"} for name in stage_names},
+              "seed": secrets.randbits(31), "stories": [], "recent_concepts": recent[-12:],
+              "publication": {"status": "pending"}}
+    if desktop:
+        report["mode"] = "desktop"
+    write_json(folder / "manifest.json", report)
+    return folder, report, config
+
+
+def render_production(folder, report, config):
+    print(folder, flush=True)
+    report["state"] = "running"
+    try:
+        run(folder, report, config)
+        report["state"] = "completed"
+    except KeyboardInterrupt:
+        report["state"] = "paused"
+        raise
+    except Exception:
+        report["state"] = "failed"
+        raise
+    finally:
+        stories = report["stories"]
+        report.update(
+            story_count=len(stories), words=sum(item["words"] for item in stories),
+            story_generation_seconds=sum(item["generation_seconds"] for item in stories),
+            narration_seconds=sum(item["seconds"] for item in stories),
+            editorial_corrections=sum(item["editorial_corrections"] for item in stories),
+            total_production_seconds=(datetime.now(timezone.utc) -
+                                      datetime.fromisoformat(report["started_at"])).total_seconds(),
+            model=config["models"][config["model"]]["label"],
+        )
+        write_json(folder / "report.json", report)
+        write_json(folder / "manifest.json", report)
+
+
+def render_desktop(config):
+    reports = ((path.parent, read_json(path)) for path in RUNS.glob(f"{PREFIX}*/manifest.json"))
+    latest = max((item for item in reports if item[1].get("mode") == "desktop"),
+                 key=lambda item: item[1]["started_at"], default=None)
+    if latest and latest[1]["state"] != "completed":
+        folder, report = latest
+        saved_config = read_json(folder / "production-config.json")
+        if saved_config["publish"] and not config["publish"]:
+            raise ValueError("The saved desktop run publishes to YouTube. Resume it in publishing mode.")
+    else:
+        folder, report, saved_config = new_production_run(
+            {**config, "minimum_story_count": config["story_count"]}, desktop=True)
+    render_production(folder, report, saved_config)
+    print(report["publication"].get("url", folder / "final.mp4"), flush=True)
 
 
 def render_handoff(queue, config, worker):
@@ -677,8 +742,13 @@ def run_handoff(args, config):
         try:
             with handoff.Queue(remote) as queue:
                 while True:
-                    if args.handoff == "refill":
+                    if args.handoff in ("desktop", "refill"):
                         refill_handoff(queue, config, announce_full=not idle)
+                        if args.handoff == "desktop":
+                            render_desktop(config)
+                            if args.once:
+                                return
+                            continue
                         waiting = "Queue stocked. Watching for new claims."
                     elif render_handoff(queue, config, worker):
                         if args.once:
@@ -721,21 +791,21 @@ def main():
     parser.add_argument("--no-publish", action="store_true")
     parser.add_argument("--duration-minutes", type=float)
     parser.add_argument("--model", choices=("muse", "gemma"))
-    handoff_roles = ("refill", "worker", "status", "standalone")
+    handoff_roles = ("desktop", "refill", "worker", "status", "standalone")
     parser.add_argument("--handoff", choices=handoff_roles)
-    parser.add_argument("--once", action="store_true", help="Refill once or process at most one handoff batch")
+    parser.add_argument("--once", action="store_true", help="Run at most one desktop cycle, refill, or worker batch")
     args = parser.parse_args()
     standalone_options = any((args.resume, args.check, args.smoke_test, args.duration_minutes is not None))
     if not args.handoff and not standalone_options:
         args.handoff = handoff_setting("role")
     if args.handoff and args.handoff not in handoff_roles:
-        parser.error("The configured handoff role must be refill, worker, status, or standalone")
+        parser.error(f"The configured handoff role must be one of: {', '.join(handoff_roles)}")
     if args.handoff == "standalone":
         args.handoff = None
     if args.handoff and standalone_options:
         parser.error("Git handoff uses a fixed queue and resumes outstanding worker claims automatically")
-    if args.once and args.handoff not in ("refill", "worker"):
-        parser.error("--once requires a handoff refill or worker role")
+    if args.once and args.handoff not in ("desktop", "refill", "worker"):
+        parser.error("--once requires a handoff desktop, refill, or worker role")
     if args.resume and any((args.check, args.smoke_test, args.duration_minutes is not None, args.model, args.no_publish)):
         parser.error("Resume uses the saved run configuration")
     if args.duration_minutes is not None and not 6 <= args.duration_minutes <= 480:
@@ -776,47 +846,8 @@ def main():
                     print(folder / "report.json")
                     return 0
             else:
-                suffix = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
-                folder = RUNS / f"{PREFIX}{suffix}-{secrets.token_hex(3)}"
-                folder.mkdir()
-                config = new_video_config(config)
-                write_json(folder / "production-config.json", config)
-                stage_names = ["preflight", "thumbnail", "welcome", "stories_and_narration", "render",
-                               "metadata_and_validation"]
-                if config["publish"]:
-                    stage_names.append("publication")
-                recent = []
-                for old in sorted(RUNS.glob(f"{PREFIX}*/report.json"))[-3:]:
-                    recent.extend({key: item[key] for key in ("title", "concept")}
-                                  for item in read_json(old)["stories"])
-                report = {"run_id": folder.name, "started_at": utc_now(), "state": "pending",
-                          "stages": {name: {"state": "pending"} for name in stage_names},
-                          "seed": secrets.randbits(31), "stories": [], "recent_concepts": recent[-12:],
-                          "publication": {"status": "pending"}}
-            print(folder, flush=True)
-            report["state"] = "running"
-            try:
-                run(folder, report, config)
-                report["state"] = "completed"
-            except KeyboardInterrupt:
-                report["state"] = "paused"
-                raise
-            except Exception:
-                report["state"] = "failed"
-                raise
-            finally:
-                stories = report["stories"]
-                report.update(
-                    story_count=len(stories), words=sum(item["words"] for item in stories),
-                    story_generation_seconds=sum(item["generation_seconds"] for item in stories),
-                    narration_seconds=sum(item["seconds"] for item in stories),
-                    editorial_corrections=sum(item["editorial_corrections"] for item in stories),
-                    total_production_seconds=(datetime.now(timezone.utc) -
-                                              datetime.fromisoformat(report["started_at"])).total_seconds(),
-                    model=config["models"][config["model"]]["label"],
-                )
-                write_json(folder / "report.json", report)
-                write_json(folder / "manifest.json", report)
+                folder, report, config = new_production_run(config)
+            render_production(folder, report, config)
     except KeyboardInterrupt:
         print("Paused. Saved work will be reused when you restart.", flush=True)
         return 130

@@ -14,6 +14,8 @@ It writes roughly four hours of original Hogwarts After Dark stories with local 
 
 The spoken welcome invites listeners to subscribe and announces the first story by title. Both autonomous modes save the script as `welcome.txt` and use the welcome’s measured audio duration to time the first chapter.
 
+Video titles rotate through the 100 editable hooks in [production_titles.txt](../config/production_titles.txt), with the first story's complete title as the centerpiece. Each machine prefers unused hooks, then the least recently used hook that fits within 100 characters. For especially long story names, the optional ending is dropped or a shorter hook is selected. The chosen title is saved in the run manifest so resuming does not change it. Hogwarts After Dark remains the thumbnail design, not a fixed video title prefix.
+
 The run folder under `outputs/pipeline/production-*/` contains `final.mp4`, `thumbnail.jpg`, `manifest.json`, and `report.json`. The report includes the YouTube URL after a successful upload. Add `--no-publish` to produce the package locally, `--check` to verify dependencies and YouTube access, or `--smoke-test` for a short test without an upload. If a run fails, check its manifest and logs, fix the reported issue, and use `--resume RUN_ID` to continue with the saved settings and upload receipt. See [commands and recovery](../README.md#commands-and-recovery) for examples.
 
 ## Desktop and laptop Git handoff
@@ -22,7 +24,7 @@ Use a separate **private** Git repository, empty or initialized with a `main` br
 
 ```powershell
 # Desktop
-$env:VIDEO_HANDOFF_ROLE = 'refill'
+$env:VIDEO_HANDOFF_ROLE = 'desktop'
 .venv\Scripts\python.exe run_pipeline.py
 
 # Laptop
@@ -33,14 +35,14 @@ $env:VIDEO_HANDOFF_ROLE = 'worker'
 .venv\Scripts\python.exe run_pipeline.py --handoff status
 ```
 
-To make the bare command default to a role for this checkout, run `git config --local video.handoffrepo QUEUE_URL` and `git config --local video.handoffrole refill` on the desktop. Use `worker` on the laptop. Environment variables take precedence over these settings, and `--handoff refill`, `--handoff worker`, and `--handoff standalone` override the role for one invocation. Existing commands with `--resume`, `--check`, `--smoke-test`, or `--duration-minutes` still operate on the standalone pipeline. Keep a stable laptop hostname or set `VIDEO_HANDOFF_WORKER` to a unique name so the same laptop can recover its claim.
+To make the bare command default to a role for this checkout, run `git config --local video.handoffrepo QUEUE_URL` and `git config --local video.handoffrole desktop` on the desktop. Use `worker` on the laptop. Environment variables take precedence over these settings, and `--handoff desktop`, `--handoff worker`, and `--handoff standalone` override the role for one invocation. Use `--handoff refill` to stock Git only. Existing commands with `--resume`, `--check`, `--smoke-test`, or `--duration-minutes` still operate on the standalone pipeline. Keep a stable laptop hostname or set `VIDEO_HANDOFF_WORKER` to a unique name so the same laptop can recover its claim.
 
-Both roles check Git on startup and keep running until you press **Ctrl+C**. The desktop watches for depleted stock. The laptop checks for its next batch immediately after it finishes a video. An idle role polls Git every 45 seconds. Add `--once` to fill the queue and exit, or to process at most one laptop batch. Run only one production pipeline at a time under your Windows account, even across different checkouts.
+Both roles check Git on startup and keep running until you press **Ctrl+C**. Add `--once` to complete one desktop refill-and-video cycle, one laptop batch, or one refill-only pass. An idle laptop or refill-only process polls Git every 45 seconds. Run one production pipeline at a time under each Windows account.
 
-- The desktop checks Git and refills `harry-potter/stories/` to 32 available drafts. It also stocks up to four completed thumbnails. Each story is written for roughly 30 minutes, and each ready draft is pushed as soon as it passes review.
+- The desktop refills Git to 32 available drafts and four thumbnails. Once the queue is full, it generates fresh local stories and artwork for its own video. It saves the export under `outputs/pipeline/production-*/` and checks Git again after completing the video. Use `--no-publish` for local desktop exports.
 - The laptop takes the oldest eight drafts and the oldest thumbnail. One Git commit adds a receipt under `harry-potter/claims/` and removes those inputs from the active queue. Git history retains the claimed inputs for recovery. Other story types can have their own queue folders when their production settings are added.
 - Both machines use the same [Bookkeeper renderer](../voice/README.md#benchmark-inference) with batch size 1, GPU audio decoding, and a CUDA-graph predictor that checks sample parity against stock Qwen. A worker can finish an existing CPU-decoder cache. The laptop assembles exactly eight stories and adds the same randomized music-only ending after the measured narration. After the public upload is verified, the receipt records the video URL, narration durations, and music-only duration. Use `--no-publish` for a local render that still consumes the eight drafts.
-- Press **Ctrl+C** once to pause. On restart, the desktop reuses completed story scenes and artwork. The laptop resumes its existing claim with the same worker identity and publication mode. It reuses completed narration chunks, finished assembly components, and the resumable YouTube upload receipt from `outputs/pipeline/handoff-*/`. Keep those local folders until work completes. Raw audio, video, models, and OAuth credentials stay on the machine that uses them.
+- Press **Ctrl+C** once to pause. On restart, the desktop checks the queue, then resumes its unfinished local video with the saved settings. The laptop resumes its existing claim with the same worker identity and publication mode. Keep the local run folders until work completes so the pipeline can reuse narration, render checkpoints where available, and the upload receipt. Raw audio, video, models, and OAuth credentials stay on the machine that uses them.
 
 ## Scripted branded production
 

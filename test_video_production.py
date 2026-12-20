@@ -85,15 +85,15 @@ class YouTubePreflightTest(unittest.TestCase):
                 patch("google.oauth2.credentials.Credentials.from_authorized_user_file", return_value=old),
                 patch("google_auth_oauthlib.flow.InstalledAppFlow.from_client_secrets_file", return_value=flow),
                 patch("google.auth.transport.requests.AuthorizedSession", side_effect=authorized_session) as authorize,
-                patch.object(upload_youtube, "check_upload_access") as check_upload,
+                patch.object(upload_youtube, "start_upload_session") as start_upload,
             ):
                 self.assertEqual(run_pipeline.check_youtube_publication(),
-                                 "Expected channel and resumable upload verified")
+                                 "Expected channel verified")
 
             old.refresh.assert_called_once()
             flow.run_local_server.assert_called_once_with(port=0, open_browser=True, prompt="select_account consent")
             authorize.assert_called_once_with(new)
-            check_upload.assert_called_once_with(session)
+            start_upload.assert_not_called()
             self.assertIn('"new"', token.read_text(encoding="utf-8"))
 
 

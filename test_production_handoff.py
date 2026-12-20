@@ -147,6 +147,60 @@ class HandoffTests(unittest.TestCase):
         self.assertEqual(render.call_count, 3)
         sleep.assert_called_once_with(run_pipeline.HANDOFF_POLL_SECONDS)
 
+    def test_desktop_refills_before_each_video_without_claiming(self):
+        args = SimpleNamespace(handoff="desktop", once=False)
+        events = []
+
+        def refill(queue, config, *, announce_full):
+            events.append("refill")
+            if len(events) == 5:
+                raise KeyboardInterrupt
+            queue.transaction(self.seed, "Refill queue")
+
+        def render(config):
+            events.append("video")
+
+        with (
+            patch.object(run_pipeline, "handoff_setting", return_value=str(self.remote)),
+            patch.object(run_pipeline, "refill_handoff", side_effect=refill),
+            patch.object(run_pipeline, "render_desktop", side_effect=render),
+        ):
+            with self.assertRaises(KeyboardInterrupt):
+                run_pipeline.run_handoff(args, {"publish": False})
+
+        self.assertEqual(events, ["refill", "video", "refill", "video", "refill"])
+        with handoff.Queue(self.remote) as queue:
+            stories, covers, claims = queue.transaction(handoff.inventory)
+        self.assertEqual(len(stories), 10)
+        self.assertEqual(len(covers), 1)
+        self.assertEqual(claims, [])
+
+    def test_desktop_resumes_its_interrupted_video_then_starts_a_fresh_one(self):
+        config = {**read_json(run_pipeline.CONFIG), "model": "muse", "publish": False}
+        folders = []
+
+        def render(folder, report, saved_config):
+            folders.append(folder)
+            self.assertEqual(saved_config["minimum_story_count"], 8)
+            if len(folders) == 1:
+                raise KeyboardInterrupt
+            report["publication"] = {"status": "disabled"}
+
+        with (
+            patch.object(run_pipeline, "RUNS", self.folder),
+            patch.object(run_pipeline, "run", side_effect=render),
+        ):
+            run_pipeline.new_production_run(config)
+            with self.assertRaises(KeyboardInterrupt):
+                run_pipeline.render_desktop(config)
+            run_pipeline.render_desktop(config)
+            run_pipeline.render_desktop(config)
+
+        self.assertEqual(folders[0], folders[1])
+        self.assertNotEqual(folders[1], folders[2])
+        for folder in folders:
+            self.assertEqual(read_json(folder / "manifest.json")["state"], "completed")
+
 
 if __name__ == "__main__":
     unittest.main()
