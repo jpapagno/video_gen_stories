@@ -1,5 +1,6 @@
 """Render an ordered collection from one welcome and individual story assets."""
 import argparse
+import hashlib
 import json
 import math
 from pathlib import Path
@@ -10,6 +11,7 @@ import wave
 import imageio_ffmpeg
 
 from pipeline_io import write_json
+from . import subtitles
 from .media import video_info
 
 FPS = 24
@@ -21,7 +23,9 @@ WELCOME_FADE = 1
 WELCOME_TAIL = 2
 GAP = 5
 STEREO = "aresample=48000,aformat=channel_layouts=stereo"
-VIDEO_ENCODING = ["-c:v", "libx264", "-threads", "6", "-preset", "veryfast", "-crf", "19"]
+VIDEO_ENCODER = ["-c:v", "libx264", "-threads", "6", "-preset", "veryfast"]
+VIDEO_ENCODING = [*VIDEO_ENCODER, "-crf", "19"]
+CAPTION_VIDEO_ENCODING = [*VIDEO_ENCODER, "-crf", subtitles.CAPTION_CRF]
 AUDIO_ENCODING = ["-c:a", "aac", "-b:a", "192k"]
 
 
@@ -30,17 +34,17 @@ def seconds(path):
         return wav.getnframes() / wav.getframerate()
 
 
-def encode_checkpoint(path, command, *, log):
+def encode_checkpoint(path, command, *, log, cwd=None):
     if path.is_file():
         return
     partial = path.with_suffix(f".partial{path.suffix}")
-    subprocess.run([*command, str(partial)], stdout=log, stderr=log, check=True, timeout=21600)
+    subprocess.run([*command, str(partial.resolve())], cwd=cwd, stdout=log, stderr=log, check=True, timeout=21600)
     partial.replace(path)
 
 
 def render_resumable(folder, partial, base, command, core, background, core_filter, scale,
-                     picture_fade_at, audio_filters, total, *, log):
-    """Encode the welcome and one campfire cycle, then reuse the encoded loop."""
+                     picture_fade_at, audio_filters, total, *, spoken_end, captioned, log):
+    """Encode the opening through the last caption, then reuse the clean campfire loop."""
     work = folder / "assembly-checkpoints"
     work.mkdir(exist_ok=True)
     cycle_frames = round(video_info(background)["duration"] * FPS)
@@ -48,23 +52,43 @@ def render_resumable(folder, partial, base, command, core, background, core_filt
     if cycle_seconds < PICTURE_FADE:
         raise ValueError("The background loop is shorter than the intro transition")
     picture_frames = round(picture_fade_at * FPS)
+    total_frames = round(total * FPS)
+    head_frames = picture_frames + cycle_frames
     cycle_filter = f"{scale},fps={FPS},trim=end_frame={cycle_frames},settb=1/{FPS},setpts=N"
     head = work / "intro.mp4"
     loop = work / "loop.mp4"
     audio = work / "mix.m4a"
-    head_graph = ";".join((core_filter, f"[1:v]{cycle_filter}[background]",
+    background_frames = cycle_frames
+    overlay = ""
+    head_encoding = VIDEO_ENCODING
+    if captioned:
+        # Finish on a campfire loop boundary so the streamed tail continues the same picture.
+        spoken_frames = math.ceil(spoken_end * FPS)
+        cycles = max(1, math.ceil((spoken_frames - picture_frames) / cycle_frames))
+        head_frames = min(total_frames, picture_frames + cycles * cycle_frames)
+        background_frames = head_frames - picture_frames
+        overlay = f",{subtitles.ASS_FILTER}"
+        head_encoding = CAPTION_VIDEO_ENCODING
+        signature = [subtitles.input_signature(Path(core)), subtitles.input_signature(Path(background)),
+                     head_frames, core_filter, scale, head_encoding]
+        digest = hashlib.sha256(json.dumps(signature).encode() + (folder / "captions.ass").read_bytes())
+        head = work / f"captioned-intro-{digest.hexdigest()[:16]}.mp4"
+    head_filter = f"{scale},fps={FPS},trim=end_frame={background_frames},settb=1/{FPS},setpts=N"
+    head_graph = ";".join((core_filter, f"[1:v]{head_filter}[background]",
                            f"[core][background]xfade=duration={PICTURE_FADE}:offset={picture_fade_at},"
-                           "format=yuv420p[video]"))
-    encode_checkpoint(head, [*base, "-i", core, "-i", background, "-filter_complex", head_graph,
-                             "-map", "[video]", "-an", *VIDEO_ENCODING, "-frames:v",
-                             str(picture_frames + cycle_frames)], log=log)
-    encode_checkpoint(loop, [*base, "-i", background, "-vf", cycle_filter, "-an", *VIDEO_ENCODING,
-                             "-frames:v", str(cycle_frames)], log=log)
+                           f"format=yuv420p{overlay}[video]"))
+    background_input = ["-stream_loop", "-1", "-i", background] if captioned else ["-i", background]
+    encode_checkpoint(head, [*base, "-i", core, *background_input, "-filter_complex", head_graph,
+                             "-map", "[video]", "-an", *head_encoding, "-frames:v",
+                             str(head_frames)], log=log, cwd=folder if captioned else None)
+    repeats = max(0, math.ceil((total_frames - head_frames) / cycle_frames))
+    if repeats:
+        encode_checkpoint(loop, [*base, "-i", background, "-vf", cycle_filter, "-an", *VIDEO_ENCODING,
+                                 "-frames:v", str(cycle_frames)], log=log)
     encode_checkpoint(audio, [*command, "-filter_complex", ";".join(audio_filters), "-map", "[audio]",
                               *AUDIO_ENCODING, "-t", str(total)], log=log)
-    repeats = max(0, math.ceil((total - picture_fade_at - cycle_seconds) / cycle_seconds))
     playlist = work / "video.ffconcat"
-    playlist.write_text("ffconcat version 1.0\nfile intro.mp4\n" + "file loop.mp4\n" * repeats,
+    playlist.write_text(f"ffconcat version 1.0\nfile {head.name}\n" + "file loop.mp4\n" * repeats,
                         encoding="ascii")
     subprocess.run([*base, "-f", "concat", "-safe", "1", "-i", str(playlist), "-i", str(audio),
                     "-map", "0:v:0", "-map", "1:a:0", "-c", "copy", "-t", str(total),
@@ -73,9 +97,9 @@ def render_resumable(folder, partial, base, command, core, background, core_filt
 
 
 def render(config, folder, *, preview=False, log=None):
-    core, welcome, music = (config[key] for key in ("core_intro", "welcome", "music"))
+    core, welcome, music = (Path(config[key]).resolve() for key in ("core_intro", "welcome", "music"))
     stories = config["stories"][:1] if preview else config["stories"]
-    background = config.get("background_video")
+    background = Path(config["background_video"]).resolve() if config.get("background_video") else None
     output = folder / ("preview.mp4" if preview else "final.mp4")
     partial = output.with_suffix(".partial.mp4")
     source_seconds = round(video_info(core)["duration"] * FPS) / FPS
@@ -89,15 +113,16 @@ def render(config, folder, *, preview=False, log=None):
     if not durations or min(durations) <= 0:
         raise ValueError("A collection needs nonempty story narration")
 
-    base = [imageio_ffmpeg.get_ffmpeg_exe(), "-hide_banner", "-loglevel", "warning",
+    ffmpeg = imageio_ffmpeg.get_ffmpeg_exe()
+    base = [ffmpeg, "-hide_banner", "-loglevel", "warning",
             "-y", "-filter_complex_threads", "2"]
     command = [*base, "-i", core, "-i", welcome, "-stream_loop", "-1", "-i", music]
     if background:
         command += ["-stream_loop", "-1", "-i", background]
     for story in stories:
         if not background:
-            command += ["-framerate", str(FPS), "-i", story["art"]]
-        command += ["-i", story["audio"]]
+            command += ["-framerate", str(FPS), "-i", Path(story["art"]).resolve()]
+        command += ["-i", Path(story["audio"]).resolve()]
 
     welcome_end = WELCOME_START + welcome_seconds
     start = max(opening_seconds, welcome_end + WELCOME_TAIL)
@@ -176,14 +201,31 @@ def render(config, folder, *, preview=False, log=None):
         "alimiter=limit=0.99:level=0:latency=1[audio]",
     ])
     render_seconds = min(total, chapters[1]["start_seconds"] + 30) if preview else total
+    caption_metadata = {}
+    spoken_end = min(start, render_seconds)
+    caption_folder = folder
+    if config.get("subtitles"):
+        if preview:
+            caption_folder = folder / "preview-subtitles"
+            caption_folder.mkdir(exist_ok=True)
+        tracks = [(welcome, WELCOME_START, welcome_seconds)]
+        tracks.extend((story["audio"], chapter["start_seconds"], duration)
+                      for story, chapter, duration in zip(stories, chapters[1:1 + len(stories)], durations, strict=True))
+        caption_metadata = subtitles.build(ffmpeg, caption_folder, tracks, spoken_end, intro_until=opening_seconds)
     if config.get("resumable") and background and not preview:
         render_resumable(folder, partial, base, command, core, background, core_filter, scale,
-                         picture_fade_at, audio_filters, render_seconds, log=log)
+                         picture_fade_at, audio_filters, render_seconds, spoken_end=spoken_end,
+                         captioned=bool(caption_metadata), log=log)
     else:
-        command += ["-filter_complex", ";".join([*video_filters, *audio_filters]), "-map", "[video]",
-                    "-map", "[audio]", *VIDEO_ENCODING, *AUDIO_ENCODING, "-t", str(render_seconds),
-                    "-movflags", "+faststart", str(partial)]
-        subprocess.run(command, check=True)
+        video_map = "[video]"
+        if caption_metadata:
+            video_map = "[captioned]"
+            video_filters.append(f"[video]{subtitles.ASS_FILTER}{video_map}")
+        encoding = CAPTION_VIDEO_ENCODING if caption_metadata else VIDEO_ENCODING
+        command += ["-filter_complex", ";".join([*video_filters, *audio_filters]), "-map", video_map,
+                    "-map", "[audio]", *encoding, *AUDIO_ENCODING, "-t", str(render_seconds),
+                    "-movflags", "+faststart", str(partial.resolve())]
+        subprocess.run(command, cwd=caption_folder if caption_metadata else None, check=True)
     info = video_info(partial)
     if abs(info["duration"] - render_seconds) > .25 or not info["audio_codec"]:
         raise ValueError("Collection duration or audio verification failed")
@@ -194,6 +236,7 @@ def render(config, folder, *, preview=False, log=None):
         "welcome_fade_seconds": WELCOME_FADE, "picture_fade_start_seconds": picture_fade_at,
         "picture_fade_end_seconds": opening_seconds,
         "welcome_end_seconds": welcome_end, "welcome_tail_seconds": chapters[1]["start_seconds"] - welcome_end,
+        **({"subtitles": caption_metadata} if caption_metadata else {}),
         **sleep_music,
         **({"background_video": Path(background).name} if background else {}),
         "video": info, "music": Path(music).name, "chapters": chapters, "episode_runs": [story["run_id"] for story in stories],

@@ -1,7 +1,7 @@
 """Generate and publish a complete Sleepy Story Keeper video from a terminal."""
 import argparse
 from array import array
-from contextlib import closing, contextmanager, ExitStack
+from contextlib import closing, contextmanager, ExitStack, nullcontext
 from datetime import datetime, timezone
 import math
 import os
@@ -30,6 +30,7 @@ from production_model import inference, model_files
 from production_story import story
 from production_titles import choose_title
 from story_creator.prepare import prepare_text
+from video_assembly import shorts, subtitles
 from video_assembly.collection import GAP, OPENING_HOLD, PICTURE_FADE, WELCOME_START, WELCOME_TAIL, render
 from video_assembly.media import video_info
 from video_packaging import branding, krea, production_thumbnail
@@ -99,6 +100,7 @@ def media_dependencies(config):
                  Path(imageio_ffmpeg.get_ffmpeg_exe())):
         if not path.is_file():
             raise FileNotFoundError(f"Required local dependency is missing: {path}")
+    subtitles.check_dependencies(imageio_ffmpeg.get_ffmpeg_exe())
     required_disk = max(2, 24 * config["duration_minutes"] / 240) * 2**30
     if shutil.disk_usage(RUNS).free < required_disk:
         raise RuntimeError(f"Need {math.ceil(required_disk / 2**30)} GiB free for production artifacts")
@@ -117,7 +119,7 @@ def preflight(config):
     if max(int(row.rsplit(",", 1)[1]) for row in gpu.splitlines()) < required_mib:
         raise RuntimeError(f"Available VRAM is below the {required_mib} MiB preflight requirement: {gpu}")
     return {"gpu": gpu, "runtime": executable.name, "weights": weights.name,
-            "generation": "Local Vulkan llama.cpp, Qwen TTS, Krea 2 Turbo through offline ComfyUI",
+            "generation": "Local Vulkan llama.cpp, Qwen TTS, Krea 2 Turbo through offline ComfyUI, faster-whisper subtitles",
             "external_services": ["YouTube Data API and Google OAuth"], "codex_calls": 0,
             "cloud_llm_requests": 0}
 
@@ -336,21 +338,15 @@ def assemble(folder, report, config):
     if not output.is_file() or not (folder / "final.json").is_file():
         settings = {
             "core_intro": str(CORE), "music": str(MUSIC_TRACK), "background_video": str(ROOT / config["background"]),
-            "welcome": str(folder / "welcome.wav"), "stories": report["stories"],
+            "welcome": str(folder / "welcome.wav"), "stories": report["stories"], "subtitles": True,
+            "resumable": True,
         }
-        if config.get("fixed_story_count"):
-            settings["resumable"] = True
         if "sleep_music_seed" in config:
             settings.update(sleep_music_seed=config["sleep_music_seed"],
                             sleep_music_range_minutes=config["sleep_music_range_minutes"])
         write_json(folder / "assembly.json", settings)
-        log = folder / "assembly.log"
-        if settings.get("resumable"):
-            with log.open("ab") as stream:
-                render(settings, folder, log=stream)
-        else:
-            run_command([sys.executable, "-m", "video_assembly.collection", folder / "assembly.json"],
-                        log, timeout=21600)
+        with (folder / "assembly.log").open("ab") as stream:
+            render(settings, folder, log=stream)
     return read_json(folder / "final.json")
 
 
@@ -369,6 +365,8 @@ def validate_export(folder, report, config, manifest):
                      "-f", "null", "-"], folder / "validation.log", timeout=60)
     youtube.upload_files(folder)
     report["final_video_seconds"] = duration
+    if "subtitles" in manifest:
+        report["subtitles"] = manifest["subtitles"]
     if "sleep_music_seconds" in manifest:
         report["sleep_music_seconds"] = manifest["sleep_music_seconds"]
         report["target_duration_seconds"] = manifest["target_duration_seconds"]
@@ -381,20 +379,13 @@ def validate_export(folder, report, config, manifest):
 def publish(folder, report):
     token = Path(os.getenv("VIDEO_YOUTUBE_TOKEN", ROOT / ".youtube/token.json"))
     receipt = folder / "youtube-upload.json"
+    known_id = report.get("publication", {}).get("video_id")
+    if known_id and (not receipt.is_file() or read_json(receipt).get("video_id") != known_id):
+        raise ValueError(f"Restore the original upload receipt for {known_id} before resuming publication.")
     args = SimpleNamespace(client=ROOT / ".youtube/client.json", token=token, thumbnail=None,
                            channel_id=youtube.CHANNEL, visibility="public", made_for_kids=False,
                            non_interactive=True)
-    for attempt in range(3):
-        try:
-            remote = youtube.upload(args, folder, receipt)
-            break
-        except ValueError as error:
-            transient = str(error).startswith(("Network request failed", "YouTube returned HTTP 500",
-                                                 "YouTube returned HTTP 502", "YouTube returned HTTP 503",
-                                                 "YouTube returned HTTP 504"))
-            if not transient or attempt == 2:
-                raise
-            time.sleep(15 * (attempt + 1))
+    remote = youtube.retry_publication(youtube.upload, args, folder, receipt)
     saved = read_json(receipt)
     video_id = saved["video_id"]
     snippet = remote["snippet"]
@@ -411,6 +402,10 @@ def publish(folder, report):
 
 def run(folder, report, config):
     publication_preflight(folder, report, config)
+    if export_ready(folder, report):
+        print(f"{folder.name}: reusing the validated long-form export", flush=True)
+        finish_video(folder, report, config)
+        return
     with stage(folder, report, "preflight"):
         report["dependencies"] = preflight(config)
         if config["smoke"]:
@@ -433,6 +428,8 @@ def publication_preflight(folder, report, config):
             report["youtube_preflight"] = "Checking YouTube"
             try:
                 report["youtube_preflight"] = check_youtube_publication(folder / "youtube-upload.json")
+                youtube.check_comment_channel(ROOT / ".youtube/client.json", youtube.comments_token(),
+                                              youtube.CHANNEL, interactive=True)
             except (OSError, ValueError) as error:
                 report["youtube_preflight"] = str(error)
                 raise
@@ -466,30 +463,70 @@ def render_welcome(folder, config, first_story, *, story_count):
                WELCOME_START + intro + WELCOME_TAIL)
 
 
+def export_ready(folder, report):
+    validation = report["stages"].get("metadata_and_validation", {})
+    return validation.get("state") == "completed" and all(
+        (folder / name).is_file() for name in (
+            "final.mp4", "final.json", "title.txt", "final-description.txt", "thumbnail.jpg", "packaging.json",
+        )
+    )
+
+
 def finish_video(folder, report, config):
-    with stage(folder, report, "render"):
-        manifest = assemble(folder, report, config)
-    with stage(folder, report, "metadata_and_validation"):
-        first_title = report["stories"][0]["title"]
-        title = choose_title(folder, report, first_title)
-        package = {"title": title, "tags": TAGS,
-                   "opening": "Settle in with original, unofficial sleep stories set at Hogwarts after dark.",
-                   "synopsis": "Tonight’s stories include " +
-                   ", ".join(f"“{item['title']}”" for item in report["stories"]) + "."}
-        write_collection_copy(folder, report["stories"], manifest, title_override=title, package=package)
-        validate_export(folder, report, config, manifest)
+    if not export_ready(folder, report):
+        with stage(folder, report, "render"):
+            manifest = assemble(folder, report, config)
+        with stage(folder, report, "metadata_and_validation"):
+            first_title = report["stories"][0]["title"]
+            title = choose_title(folder, report, first_title)
+            package = {"title": title, "tags": TAGS,
+                       "opening": "Settle in with original, unofficial sleep stories set at Hogwarts after dark.",
+                       "synopsis": "Tonight’s stories include " +
+                       ", ".join(f"“{item['title']}”" for item in report["stories"]) + "."}
+            write_collection_copy(folder, report["stories"], manifest, title_override=title, package=package)
+            validate_export(folder, report, config, manifest)
+    with youtube.publication_lock(folder) if config["publish"] else nullcontext():
+        finish_publication(folder, report, config, read(folder / "title.txt"))
+
+
+def finish_publication(folder, report, config, title):
+    clips = []
+    shorts_folder = folder / "shorts"
+    if not config["smoke"]:
+        with stage(folder, report, "shorts_render"):
+            clips = shorts.generate(folder, shorts_folder, count=shorts.COUNT, seed=shorts.collection_seed(folder))
+            report["shorts"] = {"folder": shorts_folder.name, "count": len(clips)}
     if config["publish"]:
         try:
             with stage(folder, report, "publication"):
                 publish(folder, report)
         except Exception as error:
             saved = folder / "youtube-upload.json"
-            video_id = read_json(saved).get("video_id") if saved.is_file() else None
+            video_id = report.get("publication", {}).get("video_id")
+            if not video_id and saved.is_file():
+                video_id = read_json(saved).get("video_id")
             report["publication"] = {"status": "verification pending" if video_id else "failed",
                                      "video_id": video_id, "error": str(error)}
             raise
+        if clips:
+            with stage(folder, report, "shorts_publication"):
+                token = Path(os.getenv("VIDEO_YOUTUBE_TOKEN", ROOT / ".youtube/token.json"))
+                args = SimpleNamespace(client=ROOT / ".youtube/client.json", token=token,
+                                       channel_id=youtube.CHANNEL, non_interactive=True,
+                                       comments_token=youtube.comments_token())
+                report["shorts"]["published"] = youtube.retry_publication(
+                    youtube.publish_shorts, args, shorts_folder, clips, report["publication"]["video_id"], "public", title)
     else:
         report["publication"] = {"status": "disabled"}
+
+
+def shorts_complete(report, config):
+    if config["smoke"]:
+        return True
+    batch = report.get("shorts", {})
+    return batch.get("count") == shorts.COUNT and (
+        not config["publish"] or len(batch.get("published", ())) == shorts.COUNT
+    )
 
 
 def refill_handoff(queue, config, *, announce_full=True):
@@ -812,6 +849,8 @@ def main():
                 print(preflight(config))
                 if config["publish"]:
                     print(check_youtube_publication(), flush=True)
+                    youtube.check_comment_channel(ROOT / ".youtube/client.json", youtube.comments_token(),
+                                                  youtube.CHANNEL, interactive=True)
                 return 0
             if args.resume:
                 candidates = sorted(RUNS.glob(f"{PREFIX}*/manifest.json"))
@@ -825,7 +864,7 @@ def main():
                 folder = candidates[-1].parent
                 config = read_json(folder / "production-config.json")
                 report = read_json(folder / "manifest.json")
-                if report.get("state") == "completed":
+                if report.get("state") == "completed" and shorts_complete(report, config):
                     print(folder / "report.json")
                     return 0
             else:

@@ -12,11 +12,12 @@ Clone this repository using its GitHub **Code** URL, then `cd` into the cloned f
 py -3.13 -m venv .venv
 .venv\Scripts\python -m pip install --upgrade pip
 .venv\Scripts\python -m pip install -r requirements-production.txt
+.venv\Scripts\python -c "from faster_whisper.utils import download_model; download_model('base.en')"
 .venv\Scripts\python -m story_creator.prepare --help
 .venv\Scripts\python -m voice profile
 ```
 
-`requirements-production.txt` installs only the image, audio processing and FFmpeg wrapper dependencies for this workflow. `imageio-ffmpeg` supplies the encoder binary; system FFmpeg is not required by these modules.
+`requirements-production.txt` installs the image, audio, local transcription and FFmpeg wrapper dependencies. `imageio-ffmpeg` supplies FFmpeg. Download `base.en` once per rendering machine. Subtitle generation uses the cached model offline.
 
 ## Voice inference environment
 

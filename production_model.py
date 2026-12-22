@@ -26,7 +26,7 @@ def model_files(config):
 
 
 @contextmanager
-def inference(config, log_path):
+def inference(config, log_path, *, gpu_layers="all", seed=None, generation_timeout=360):
     executable, weights = model_files(config)
     model = config["models"][config["model"]]
     budget = model["reasoning_budget"]
@@ -53,9 +53,11 @@ def inference(config, log_path):
         }
         if budget:
             payload["chat_template_kwargs"] = {"reasoning_strength": "low"}
+        if seed is not None:
+            payload["seed"] = seed
         if structured:
             payload["response_format"] = {"type": "json_object"}
-        choice = request("v1/chat/completions", payload)["choices"][0]
+        choice = request("v1/chat/completions", payload, timeout=generation_timeout)["choices"][0]
         content = (choice["message"].get("content") or "").strip()
         if not content or (choice["finish_reason"] == "length" and not (structured or editorial)):
             raise ValueError("Local model returned empty or truncated output")
@@ -63,7 +65,7 @@ def inference(config, log_path):
 
     args = [str(executable), "--model", str(weights), "--offline", "--host", "127.0.0.1",
             "--port", str(port), "--api-key", api_key, "--ctx-size", str(config["context_tokens"]), "--parallel", "1",
-            "--device", "Vulkan0", "--gpu-layers", "all", "--threads", "8",
+            "--device", "Vulkan0", "--gpu-layers", str(gpu_layers), "--threads", "8",
             "--batch-size", "256", "--ubatch-size", "128", "--flash-attn", "on",
             "--no-mmproj", "--no-webui", "--no-warmup", "--jinja",
             "--reasoning-format", "auto", "--reasoning", "auto" if budget else "off",

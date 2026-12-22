@@ -10,7 +10,7 @@ After [production setup](../README.md#one-time-setup), run this command in Power
 .venv\Scripts\python.exe run_pipeline.py
 ```
 
-It writes roughly four hours of original Hogwarts After Dark stories with local Muse, narrates them with Qwen, and generates a thumbnail with local Krea. After the last story, music and the campfire loop continue for two to four more hours. Each run chooses a random whole-minute end time within that range and keeps that choice on resume. The run completes after YouTube accepts the public video and its thumbnail and confirms the metadata. The report captures YouTube’s current processing status, and processing continues independently.
+It writes roughly four hours of original Hogwarts After Dark stories with local Muse, narrates them with Qwen, and generates a thumbnail with local Krea. After the last story, music and the campfire loop continue for two to four more hours. Each run chooses a random whole-minute end time within that range and keeps that choice on resume. The pipeline renders ten companion Shorts after the long export, uploads the long video first, then publishes the Shorts with their thumbnails and creator comments. The report captures the long video's current processing status.
 
 The spoken welcome invites listeners to subscribe and announces the first story by title. Both autonomous modes save the script as `welcome.txt` and use the welcome’s measured audio duration to time the first chapter.
 
@@ -18,7 +18,43 @@ New one-command production runs rotate through the [scenic thumbnail prompts](..
 
 Video titles rotate through the 100 editable hooks in [production_titles.txt](../config/production_titles.txt), with the first story's complete title as the centerpiece. Each machine prefers unused hooks, then the least recently used hook that fits within 100 characters. For especially long story names, the optional ending is dropped or a shorter hook is selected. The chosen title is saved in the run manifest so resuming does not change it. Hogwarts After Dark remains the thumbnail design, not a fixed video title prefix.
 
-The run folder under `outputs/pipeline/production-*/` contains `final.mp4`, `thumbnail.jpg`, `manifest.json`, and `report.json`. The report includes the YouTube URL after a successful upload. Add `--no-publish` to produce the package locally, `--check` to verify dependencies and YouTube access, or `--smoke-test` for a short test without an upload. If a run fails, check its manifest and logs, fix the reported issue, and use `--resume RUN_ID` to continue with the saved settings and upload receipt. See [commands and recovery](../README.md#commands-and-recovery) for examples.
+The run folder under `outputs/pipeline/production-*/` contains `final.mp4`, `captions.ass`, `captions.srt`, `thumbnail.jpg`, `manifest.json`, and `report.json`. The report includes the YouTube URL after a successful upload. Add `--no-publish` to produce the package locally, `--check` to verify dependencies and YouTube access, or `--smoke-test` for a short test without an upload. If a run fails, check its manifest and logs, fix the reported issue, and use `--resume RUN_ID` to continue with the saved settings and upload receipt. See [commands and recovery](../README.md#commands-and-recovery) for examples.
+
+Run `.venv\Scripts\python.exe run_pipeline.py --resume` to continue the latest unfinished production run. To add missing Shorts to a finished production run, pass its ID with `--resume RUN_ID`. Resume reuses the validated long export and any saved upload receipts. The saved publishing mode controls whether it uploads the Shorts and posts their comments.
+
+### Companion Shorts
+
+Production renders ten vertical Shorts, each with a spoken opening followed by a 24- to 42-second excerpt. It samples separate narration windows and checks sentence boundaries against the saved script when available. The question fades as the story starts. When the story WAV is available, both voices play over one continuous music track. Older exports with only the finished audio mix use a short crossfade into the excerpt. The opening frame doubles as the custom thumbnail.
+
+The intro and story both get the same automatic top-centered Segoe UI Semibold captions and soft halo used in the main video. Each Short has its own SRT and ASS beside the captioned MP4. Spoken openings, titles, descriptions, and creator comments each draw from 10,000 combinations assembled from editable [hook](../config/shorts_hooks.txt), [title](../config/shorts_titles.txt), [description](../config/shorts_descriptions.txt), and [secondary phrase](../config/shorts_copy.json) banks. Choices stay fixed when a run resumes.
+
+Hogwarts Shorts use a [native portrait scene](../assets/scenes/hogwarts/shorts-campfire-portrait.png) with the flames from the landscape campfire loop composited over the foreground logs. The [original transparent Hogwarts After Dark lettering](../branding/thumbnail-references/hogwarts-after-dark-lettering-8h.png) stays in the upper left from the first frame through the end. The plate was made in ImageGen using this prompt.
+
+> Create a native portrait 9:16 background plate for a soothing fantasy bedtime video. Photorealistic cinematic blue hour, Gothic wizarding castle across a still lake, a few warmly lit windows, mountain silhouettes, starry ink-blue sky. A complete low stone campfire ring and a few dark split logs on the shore, as the foreground anchor, warmly lit as if by a small unseen fire. The fire ring center must be horizontally centered at 49 percent from left and 79 percent from top, approximately 39 percent of frame width, with clear ground below it to the bottom. Show the complete stone ring and a complete well-framed castle in the upper right, both comfortably inside the vertical canvas. Leave the middle 30 to 64 percent vertically low contrast, mostly lake and dusk gradients, for later on-screen typesetting. No fire flames above the logs, no smoke, no flying sparks; the real animated flames will be composited in separately and need space above the logs. Quiet dark bedtime ambience, muted indigo and warm ember tones. No people, no text, no markings, no borders.
+
+Preview three locally from any finished collection.
+
+```powershell
+.venv\Scripts\python.exe -m video_assembly.shorts COLLECTION_NAME
+```
+
+Use `--count 10` for a full preview batch or `--seed N --output PATH` to sample a fresh set. Preview output defaults to `shorts-preview-with-captions/` in the export folder. Production uses `shorts/`, including for `--no-publish` runs. The publishing machine needs Qwen, faster-whisper, and a local [`base.en` model cache](../voice/README.md). A smoke test skips Shorts.
+
+After the parent upload, each Short gets its own resumable receipt and the full collection URL near the top of its description. The uploader waits for processing, applies the thumbnail, and posts one creator comment containing the same URL on public and unlisted adult-audience uploads. The comments permission uses `.youtube/token-manage.json` by default. Set `VIDEO_YOUTUBE_COMMENTS_TOKEN` to use another token file. The publisher records Short URLs and comment IDs in `shorts/published.json`. Resume a partial batch with the same command. To give viewers a clickable link in the Shorts player, set the full collection as the Related Video in YouTube Studio. [YouTube’s link guidance](https://support.google.com/youtube/answer/13748639) · [Related Video instructions](https://support.google.com/youtube/answer/14075157)
+
+### Local subtitles
+
+Production runs faster-whisper offline on the clean welcome and story WAVs. FFmpeg burns top-centered white Segoe UI Semibold with a faint halo and short fades into `final.mp4`. The music-only ending stays clear of text and uses the reusable encoded campfire loop after the next loop boundary. Resume reuses completed transcriptions and assembly checkpoints. Cache `base.en` once on each rendering machine during [installation](installation.md#cpu-tools).
+
+The subtitle prototype can preview a different look using an earlier clean export.
+
+```powershell
+$run = 'outputs/pipeline/production-RUN_ID'
+.venv\Scripts\python.exe scripts/subtitle_prototype.py $run outputs/subtitles/preview --start 45 --seconds 60 --burn-in
+.venv\Scripts\python.exe scripts/subtitle_prototype.py $run outputs/subtitles/full --mkv
+```
+
+Set `--start` to a story's `start_seconds` in the run's `final.json` to preview its opening. `--burn-in` produces an MP4 with visible captions. `--mkv` copies the video and audio and adds a selectable ASS track. Omit both flags to generate the sidecar files alone. Use `--from-srt` with a previous export's SRT and the same video interval to apply the style again without retranscribing.
 
 ## Desktop and laptop Git handoff
 

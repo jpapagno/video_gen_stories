@@ -1,0 +1,24 @@
+{
+  "title_tones": [
+    "Soft", "Quiet", "Gentle", "Slow", "Calm",
+    "Late-Night", "Cozy", "Unhurried", "Peaceful", "After-Dark"
+  ],
+  "title_formats": [
+    "Bedtime Story", "Sleep Story", "Story Excerpt", "Bedtime Listen", "Evening Story",
+    "Nighttime Tale", "Bedtime Narration", "Story for Sleep", "Listening Break", "Campfire Tale"
+  ],
+  "followup_starts": [
+    "If you’re winding down tonight,", "When the lights go out,",
+    "For your last few minutes awake,", "If your mind is still busy,",
+    "When the room goes quiet,", "If bedtime is taking its time,",
+    "Once you’re settled in,", "While the rest of the house sleeps,",
+    "If you need a little company,", "Whenever you’re ready to rest,"
+  ],
+  "followup_actions": [
+    "take a moment to get comfortable.", "let the story play softly.",
+    "follow the narration at your own pace.", "listen for as long as it feels good.",
+    "give yourself a few quiet minutes.", "put the screen down and listen.",
+    "leave the rest of the day for tomorrow.", "get cozy and let the words settle.",
+    "take one slow breath and stay a while.", "close your eyes when you feel ready."
+  ]
+}

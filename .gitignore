@@ -56,6 +56,7 @@ outputs/*.jpg
 !outputs/packaging/wizard-collection/thumbnail-harry-potter-challenge-source.png
 
 /outputs/pipeline/
+/outputs/subtitles/
 /outputs/archive-non-deep-relaxation/
 /outputs/cozy-burrow/
 /.youtube/
@@ -63,4 +64,5 @@ outputs/*.jpg
 !/categories/wizard/v1/reference.wav
 !/categories/wizard/v2/reference.wav
 !/assets/scenes/hogwarts/campfire-loop.mp4
+!/assets/scenes/hogwarts/shorts-campfire-loop.mp4
 !/assets/scenes/shire/hearth-loop.mp4
